@@ -21,12 +21,13 @@ PAGINAS = [
     "pages/estoque/veiculos.py",
     "pages/estoque/acessorios.py",
     "pages/em_construcao.py",
+    "pages/admin/usuarios.py",
 ]
 
 
-def abrir(pagina: str) -> AppTest:
+def abrir(pagina: str, perfil: str = "admin") -> AppTest:
     at = AppTest.from_file(str(RAIZ / pagina), default_timeout=30)
-    at.session_state[CHAVE_SESSAO] = Usuario(email=USUARIO, nome="Teste Silva", perfil="admin")
+    at.session_state[CHAVE_SESSAO] = Usuario(email=USUARIO, nome="Teste Silva", perfil=perfil)
     return at.run()
 
 
@@ -72,7 +73,8 @@ def test_botao_novo_abre_formulario():
 
 def test_app_sem_secrets_mostra_configuracao_pendente(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    monkeypatch.setattr("core.config.ARQUIVO_SECRETS", __import__("pathlib").Path("/nao/existe.toml"))
+    # ignora o secrets.toml local (st.secrets e arquivo): simula um ambiente sem configuração
+    monkeypatch.setattr("core.config._secrets", lambda: {})
     at = AppTest.from_file(str(RAIZ / "app.py"), default_timeout=30).run()
     assert not at.exception
     assert any("Configuração pendente" in w.value for w in at.warning)
@@ -97,3 +99,23 @@ def test_erro_de_validacao_aparece_na_tela(conn):
     at.button(key="clientes_salvar").click().run()
     assert any("CPF inválido" in e.value for e in at.error)
     assert conn.execute("SELECT count(*) AS n FROM clientes").fetchone()["n"] == 0
+
+
+@pytest.mark.parametrize("pagina", ["pages/estoque/veiculos.py", "pages/estoque/acessorios.py"])
+def test_estoque_so_consulta_para_vendedor(pagina):
+    botoes_admin = {b.label for b in abrir(pagina).button}
+    assert {"Novo", "Editar", "Excluir", "Reativar"} <= botoes_admin
+    at = abrir(pagina, perfil="vendedor")
+    assert not at.exception
+    assert not {"Novo", "Editar", "Excluir", "Reativar"} & {b.label for b in at.button}
+    assert any("só de consulta" in c.value for c in at.caption)
+
+
+def test_tela_usuarios_inativa_em_vez_de_excluir():
+    from services import usuarios
+
+    usuarios.autorizar(USUARIO, "Teste", admins={USUARIO})
+    at = abrir("pages/admin/usuarios.py")
+    assert list(at.dataframe[0].value["E-mail"]) == [USUARIO]
+    rotulos = {b.label for b in at.button}
+    assert "Inativar" in rotulos and "Excluir" not in rotulos

@@ -68,13 +68,15 @@ class Crud:
     formulario: Callable[[dict | None], dict]  # desenha os campos e devolve os valores
     criar: Callable[[dict], Any]
     editar: Callable[[int, dict], Any]
-    excluir: Callable[[int], str]
+    excluir: Callable[[int], str | None]
     reativar: Callable[[int], Any]
     descrever: Callable[[dict], str] = lambda r: r.get("nome", f"#{r['id']}")
     formatadores: dict[str, Callable[[Any], Any]] = field(default_factory=dict)
     config_colunas: dict[str, Any] = field(default_factory=dict)
     nome_singular: str = "registro"
     filtros_extras: Callable[[], None] | None = None
+    somente_leitura: bool = False  # perfil só consulta (RN-30): esconde os botões de alteração
+    rotulo_excluir: str = "Excluir"  # "Inativar" onde não há exclusão física
 
     def _dialogo_form(self, registro: dict | None) -> None:
         titulo = f"Editar {self.nome_singular}" if registro else f"Novo {self.nome_singular}"
@@ -93,13 +95,20 @@ class Crud:
         dialogo()
 
     def _dialogo_excluir(self, registro: dict) -> None:
-        @st.dialog(f"Excluir {self.nome_singular}")
+        acao = self.rotulo_excluir
+        exclusao_fisica = acao == "Excluir"
+
+        @st.dialog(f"{acao} {self.nome_singular}")
         def dialogo() -> None:
-            st.write(f"Excluir **{self.descrever(registro)}**?")
-            st.caption("Se houver movimentação vinculada, o registro será inativado em vez de excluído.")
+            st.write(f"{acao} **{self.descrever(registro)}**?")
+            if exclusao_fisica:
+                st.caption("Se houver movimentação vinculada, o registro será inativado em vez de excluído.")
+            else:
+                st.caption("O registro fica inativo e pode ser reativado depois.")
             c1, c2 = st.columns(2)
+            sucesso = None if exclusao_fisica else f"{self.nome_singular.capitalize()} inativado."
             if c1.button("Confirmar", type="primary", key=f"{self.chave}_conf_excluir", width="stretch"):
-                if executar(lambda: self.excluir(registro["id"])):
+                if executar(lambda: self.excluir(registro["id"]), sucesso):
                     st.rerun()
             if c2.button("Cancelar", key=f"{self.chave}_canc_excluir", width="stretch"):
                 st.rerun()
@@ -146,6 +155,11 @@ class Crud:
             st.error(str(erro))
             return
 
+        if self.somente_leitura:
+            self._tabela(registros)
+            st.caption(f"{len(registros)} registro(s). Seu perfil tem acesso só de consulta a esta tela.")
+            return
+
         b1, b2, b3, b4, _ = st.columns([1, 1, 1, 1, 4])
         novo = b1.button("Novo", icon=":material/add:", key=f"{self.chave}_novo", width="stretch")
         selecionado = self._tabela(registros)
@@ -153,7 +167,8 @@ class Crud:
 
         editar = b2.button("Editar", icon=":material/edit:", key=f"{self.chave}_editar",
                            disabled=selecionado is None, width="stretch")
-        excluir = b3.button("Excluir", icon=":material/delete:", key=f"{self.chave}_excluir",
+        icone_excluir = ":material/delete:" if self.rotulo_excluir == "Excluir" else ":material/block:"
+        excluir = b3.button(self.rotulo_excluir, icon=icone_excluir, key=f"{self.chave}_excluir",
                             disabled=selecionado is None or not selecionado.get("ativo", True),
                             width="stretch")
         reativar = b4.button("Reativar", icon=":material/restore:", key=f"{self.chave}_reativar",

@@ -25,7 +25,3 @@ inserir = _base.inserir
 atualizar = _base.atualizar
 definir_ativo = _base.definir_ativo
 excluir_ou_inativar = _base.excluir_ou_inativar
-
-
-def usuario_por_email(conn: psycopg.Connection, email: str) -> dict | None:
-    return conn.execute("SELECT * FROM usuarios WHERE email = %s", (email.lower(),)).fetchone()

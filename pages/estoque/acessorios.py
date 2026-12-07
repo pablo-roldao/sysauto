@@ -3,8 +3,10 @@ import streamlit as st
 from core.auth import usuario_atual
 from pages._ui import Crud, formatar_moeda
 from services import acessorios as svc
+from services.permissoes import pode_editar
 
 usuario = usuario_atual().email
+somente_leitura = not pode_editar(usuario_atual().perfil, "acessorios")
 
 
 def formulario(r: dict | None) -> dict:
@@ -33,4 +35,5 @@ Crud(
     editar=lambda id_, d: svc.editar(id_, d, usuario),
     excluir=lambda id_: svc.excluir(id_, usuario),
     reativar=lambda id_: svc.reativar(id_, usuario),
+    somente_leitura=somente_leitura,
 ).render()

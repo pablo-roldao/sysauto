@@ -9,6 +9,7 @@ from core.auth import (
     tela_configuracao_pendente,
 )
 from core.config import pendencias_configuracao
+from services import permissoes
 from services import usuarios as usuarios_service
 
 st.set_page_config(page_title="SysAuto", page_icon=":material/directions_car:", layout="wide")
@@ -35,23 +36,35 @@ def em_construcao(titulo: str, icone: str, url: str) -> st.Page:
     return st.Page("pages/em_construcao.py", title=titulo, icon=icone, url_path=url)
 
 
-paginas = {
-    "": [st.Page("pages/inicio.py", title="Início", icon=":material/home:", default=True)],
+# seção -> [(chave da matriz em services/permissoes.py, página)]
+MENU = {
+    "": [("inicio", st.Page("pages/inicio.py", title="Início", icon=":material/home:", default=True))],
     "Cadastros": [
-        st.Page("pages/cadastros/clientes.py", title="Clientes", icon=":material/person:"),
-        st.Page("pages/cadastros/fornecedores.py", title="Fornecedores", icon=":material/handshake:"),
-        st.Page("pages/cadastros/vendedores.py", title="Vendedores", icon=":material/badge:"),
-        st.Page("pages/cadastros/marcas_modelos.py", title="Marcas e modelos", icon=":material/sell:"),
+        ("clientes", st.Page("pages/cadastros/clientes.py", title="Clientes", icon=":material/person:")),
+        ("fornecedores", st.Page("pages/cadastros/fornecedores.py", title="Fornecedores", icon=":material/handshake:")),
+        ("vendedores", st.Page("pages/cadastros/vendedores.py", title="Vendedores", icon=":material/badge:")),
+        ("marcas_modelos", st.Page("pages/cadastros/marcas_modelos.py", title="Marcas e modelos",
+                                   icon=":material/sell:")),
     ],
-    "Compras": [em_construcao("Compras de veículos", ":material/shopping_cart:", "compras")],
+    "Compras": [("compras", em_construcao("Compras de veículos", ":material/shopping_cart:", "compras"))],
     "Estoque": [
-        st.Page("pages/estoque/veiculos.py", title="Veículos", icon=":material/directions_car:"),
-        st.Page("pages/estoque/acessorios.py", title="Acessórios e peças", icon=":material/build:"),
+        ("veiculos", st.Page("pages/estoque/veiculos.py", title="Veículos", icon=":material/directions_car:")),
+        ("acessorios", st.Page("pages/estoque/acessorios.py", title="Acessórios e peças", icon=":material/build:")),
     ],
-    "Preparação": [em_construcao("Serviços de preparação", ":material/car_repair:", "preparacao")],
-    "Vendas": [em_construcao("Vendas", ":material/point_of_sale:", "vendas")],
-    "Financeiro": [em_construcao("Financeiro", ":material/account_balance:", "financeiro")],
+    "Preparação": [("preparacao", em_construcao("Serviços de preparação", ":material/car_repair:", "preparacao"))],
+    "Vendas": [("vendas", em_construcao("Vendas", ":material/point_of_sale:", "vendas"))],
+    "Financeiro": [("financeiro", em_construcao("Financeiro", ":material/account_balance:", "financeiro"))],
+    "Administração": [("usuarios", st.Page("pages/admin/usuarios.py", title="Usuários",
+                                           icon=":material/manage_accounts:"))],
 }
+
+# Só as páginas do perfil entram no st.navigation: as demais nem têm rota (RN-30).
+visiveis = permissoes.paginas_visiveis(sessao.perfil)
+paginas = {}
+for secao, itens in MENU.items():
+    permitidas = [pagina for chave, pagina in itens if chave in visiveis]
+    if permitidas:
+        paginas[secao] = permitidas
 
 with st.sidebar:
     st.markdown(f"**{sessao.nome}**  \n{sessao.email}  \nPerfil: {usuarios_service.PERFIS[sessao.perfil]}")

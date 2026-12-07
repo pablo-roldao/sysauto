@@ -97,17 +97,27 @@ Este documento guarda as decisões de negócio que definem o modelo de dados e o
 
 ## Acesso
 
-- **RN-29 Usuários autorizados.** O login é com conta Google (`st.login()`). Só entra o e-mail que estiver na tabela `usuarios`, com status ativo. O primeiro admin vem de `[app] admin_emails` no `secrets.toml`: no primeiro login, um e-mail dessa lista é criado como `admin`. O e-mail não vai em migration, para não ser publicado no GitHub.
-- **RN-30 Perfis.**
+- **RN-29 Usuários autorizados.** O login é com conta Google (`st.login()`). Só entra o e-mail que estiver na tabela `usuarios`, com status ativo.
+  - O primeiro admin vem de `[app] admin_emails` no `secrets.toml`: no primeiro login, um e-mail dessa lista é criado como `admin`. O e-mail não vai em migration, para não ser publicado no GitHub.
+  - Os demais são cadastrados pelo admin na tela **Usuários**: e-mail, nome e perfil. Não há exclusão física: o usuário é inativado e pode ser reativado.
+  - Travas: o admin não inativa a si mesmo nem muda o próprio perfil ou e-mail, e o sistema nunca fica sem admin ativo.
+  - Perfil e inativação valem na próxima interação do usuário, porque a autorização é relida a cada execução.
+- **RN-30 Perfis.** E = edita, C = só consulta, – = não vê. A matriz fica em `services/permissoes.py`, e o menu só mostra (e só roteia) as páginas do perfil.
 
-  | Perfil | Acesso |
-  |---|---|
-  | `admin` | tudo, inclusive usuários |
-  | `vendedor` | clientes, vendas, consulta de estoque |
-  | `financeiro` | contas, baixas, despesas, compras |
-  | `preparacao` | serviços de preparação, uso de peças, fornecedores |
+  | Página | admin | vendedor | financeiro | preparacao |
+  |---|---|---|---|---|
+  | Início | E | E | E | E |
+  | Clientes | E | E | – | – |
+  | Fornecedores | E | – | E | E |
+  | Vendedores, Marcas e modelos | E | – | – | – |
+  | Veículos, Acessórios e peças | E | C | C | C |
+  | Compras | E | – | E | – |
+  | Preparação | E | – | – | E |
+  | Vendas | E | E | – | – |
+  | Financeiro (contas, baixas, despesas) | E | – | E | – |
+  | Usuários | E | – | – | – |
 
-  Todos os perfis veem o dashboard.
+  O financeiro vê fornecedores e consulta o estoque porque a compra depende do vendedor particular e do veículo.
 
 ## Dados e auditoria
 

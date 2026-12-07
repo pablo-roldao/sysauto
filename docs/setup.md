@@ -1,6 +1,6 @@
 # Configuração do SysAuto: Supabase, Google OAuth e Streamlit Cloud
 
-Nesta ordem: banco (Supabase) → login (Google) → rodar localmente → publicar (Streamlit Community Cloud).
+Nesta ordem: banco (Supabase) → login (Google) → rodar localmente → publicar (Streamlit Community Cloud) → liberar usuários.
 
 ## 1. Banco no Supabase
 1. Crie um projeto em https://supabase.com/dashboard.
@@ -13,20 +13,23 @@ Nesta ordem: banco (Supabase) → login (Google) → rodar localmente → public
 3. Copie a string. Ela tem o formato
    `postgresql://postgres.<project-ref>:[YOUR-PASSWORD]@aws-<n>-<regiao>.pooler.supabase.com:5432/postgres`
    - Copie o host exatamente como aparece: o `<n>` é o índice do cluster e não dá para deduzir.
-   - Troque `[YOUR-PASSWORD]` pela senha do banco. Se a senha tiver `@ # & ? /` ou espaço, use percent-encoding (`@` → `%40`, `#` → `%23`).
+   - Troque `[YOUR-PASSWORD]` pela senha do banco. Caracteres especiais da senha precisam de percent-encoding: `@` → `%40`, `#` → `%23`, `^` → `%5E`, `*` → `%2A`, `!` → `%21`, `/` → `%2F`, espaço → `%20`.
    - Acrescente `?sslmode=require` no final.
+4. Se a senha já foi exposta (num chat, print ou commit), troque em **Project Settings → Database → Reset database password** e atualize a URL.
 
 ## 2. Login com Google
 1. Em https://console.cloud.google.com crie um projeto, ou use um existente.
-2. Vá em **APIs e serviços → Tela de consentimento OAuth** (Google Auth Platform):
+2. Vá em **Google Auth Platform** (APIs e serviços → Tela de consentimento OAuth):
    - tipo **Externo**;
    - preencha nome do app e e-mail de suporte;
-   - em **Público-alvo / Usuários de teste**, adicione os e-mails que vão entrar enquanto o app estiver em modo "Teste".
-3. Vá em **Credenciais → Criar credenciais → ID do cliente OAuth**:
+   - em **Público-alvo → Usuários de teste**, adicione **todos** os e-mails que vão entrar enquanto o app estiver em modo "Teste": o seu, o do professor e os de quem for testar. Quem não estiver na lista é barrado pelo próprio Google, antes de chegar ao app.
+3. Vá em **Clientes → Criar cliente** (Credenciais → ID do cliente OAuth):
    - tipo **Aplicativo da Web**;
-   - em **URIs de redirecionamento autorizados**, adicione:
+   - em **URIs de redirecionamento autorizados**, adicione as duas de uma vez:
      - `http://localhost:8501/oauth2callback`
-     - `https://<nome-do-seu-app>.streamlit.app/oauth2callback` (depois do passo 5, quando souber a URL)
+     - `https://<nome-do-seu-app>.streamlit.app/oauth2callback`
+
+     Escolha agora o nome do app, que será a App URL do passo 5. Ele precisa ser único em todo o `streamlit.app`, por exemplo `sysauto-ufape`. A URI tem que bater exatamente: `https`, sem barra no final.
 4. Copie o **Client ID** e o **Client secret**.
 
 ## 3. secrets.toml local
@@ -37,7 +40,7 @@ python -c "import secrets; print(secrets.token_hex(32))"   # valor para cookie_s
 Preencha:
 - `[database] url` com a string do passo 1;
 - `[app] admin_emails` com o seu e-mail Google;
-- `[auth]` com o Client ID, o Client secret e o `cookie_secret`.
+- `[auth]` com o Client ID, o Client secret e o `cookie_secret`. O `redirect_uri` local é `http://localhost:8501/oauth2callback`.
 
 O arquivo está no `.gitignore` e **nunca** vai para o GitHub.
 
@@ -45,16 +48,29 @@ O arquivo está no `.gitignore` e **nunca** vai para o GitHub.
 ```bash
 uv venv --python 3.12 && source .venv/bin/activate
 uv pip install -r requirements-dev.txt
-python -m core.migrate          # cria as tabelas no Supabase
+python -m core.migrate          # cria as tabelas e liga o RLS (migrations 001, 002...)
+python -m core.migrate --status # confere o que foi aplicado
 streamlit run app.py            # http://localhost:8501
 ```
 Entre com o e-mail listado em `admin_emails`: ele é criado como administrador no primeiro login.
 
+O RLS (migration 002) fecha as tabelas para a API pública do Supabase (chave `anon`). O app e o Table Editor do Supabase não são afetados, porque conectam como `postgres`.
+
 ## 5. Publicar no Streamlit Community Cloud
 1. Suba o código para um repositório no GitHub. Confira que `.streamlit/secrets.toml` **não** aparece no `git status`.
-2. Em https://share.streamlit.io:
-   - **Create app** → escolha o repositório, o branch `main` e o arquivo `app.py`;
-   - em **Advanced settings**, selecione **Python 3.12**;
-   - cole o conteúdo do seu `secrets.toml` em **Secrets**, trocando `redirect_uri` por `https://<nome-do-seu-app>.streamlit.app/oauth2callback`.
-3. Adicione essa mesma URI no OAuth Client do Google (passo 2.3).
-4. Para liberar o professor sem tirar o app do modo "Teste" no Google, adicione o e-mail dele como usuário de teste no OAuth. Depois cadastre-o na tabela `usuarios`; a tela de usuários virá numa próxima etapa.
+2. Em https://share.streamlit.io → **Create app** → **Deploy a public app from GitHub**:
+   - **Repository** `<usuario>/sysauto`, **Branch** `main`, **Main file path** `app.py`;
+   - **App URL**: o mesmo nome usado na URI do passo 2.3;
+   - **Advanced settings** → Python **3.12**;
+   - **Secrets**: cole o conteúdo do seu `secrets.toml`, trocando só `redirect_uri` por `https://<nome-do-seu-app>.streamlit.app/oauth2callback`.
+3. **Se o botão Deploy não habilitar**, algum campo está inválido e há uma mensagem em vermelho embaixo dele:
+   - *Repositório privado sem acesso:* avatar → **Settings → Linked accounts → GitHub**, reconectar autorizando repositórios privados. Se for organização, libere também em GitHub → Settings → Applications → Streamlit.
+   - *App URL em uso ou inválida:* use outro nome, só com letras minúsculas, números e hífen. Se mudar o nome, ajuste a URI no Google (passo 2.3).
+   - *Main file path* diferente de `app.py`.
+   - *Secrets com TOML inválido:* apague o conteúdo e veja se o botão habilita. Os segredos podem ser colados depois, em **App settings → Secrets**.
+4. Depois do deploy, abra a URL e entre com o e-mail de `admin_emails`. O banco é o mesmo do ambiente local, então quem já existe localmente já existe no Cloud.
+
+## 6. Liberar outros usuários (inclusive o professor)
+O acesso precisa ser liberado em **dois** lugares:
+1. **Google:** o e-mail na lista de **Usuários de teste** do OAuth (passo 2.2), enquanto o app estiver em modo "Teste".
+2. **App:** como admin, em **Administração → Usuários → Novo**, cadastre o e-mail Google, o nome e o perfil (admin, vendedor, financeiro ou preparação; ver RN-30 em `docs/regras-negocio.md`).

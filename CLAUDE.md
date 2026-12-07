@@ -28,8 +28,10 @@ Corretora de veículos seminovos. **As regras detalhadas estão em `docs/regras-
 ```
 app.py              # ponto de entrada: exige login, monta a navegação (st.navigation)
 pages/              # SÓ interface: formulários, tabelas, gráficos. Chama services/.
-pages/_ui.py        #   componentes reutilizáveis (Crud: busca + tabela + diálogos)
+pages/_ui.py        #   componentes reutilizáveis (Crud: busca + tabela + diálogos, modo só consulta)
+pages/admin/        #   telas de administração (usuários)
 services/           # regras de negócio, validações e controle de transação
+                    #   services/permissoes.py: matriz de acesso por perfil (RN-30)
 repositories/       # SQL, uma área por entidade/agregado. Recebem a conexão/transação.
 core/               # conexão com o banco, auth (usuário logado), config/secrets
 db/migrations/      # SQL versionado: 001_xxx.sql, 002_xxx.sql... nunca editar um já aplicado
@@ -74,12 +76,16 @@ Conexão: **Session pooler do Supabase, porta 5432**, usuário `postgres.<projec
 - Service: valida e normaliza com `services/validacoes.py`, abre `with erros_do_banco(), transacao() as conn:` e chama os repositories. Erros para o usuário são `RegraNegocioError`.
 - Excluir cadastro: `repositories/_base.excluir_ou_inativar` (DELETE em savepoint; se a FK recusar, inativa).
 - Página: `usuario_atual().email` vai como `usuario_email` para o service; nunca importar `repositories` nem `core.db`.
+- Página nova: entra no `MENU` do `app.py` com uma chave, e a chave entra na matriz de `services/permissoes.py`. Tela só de consulta para o perfil: `Crud(somente_leitura=not pode_editar(perfil, chave))`.
+- Tabela nova: a migration que a cria também faz `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` (fecha a API pública do Supabase; `tests/integracao/test_rls.py` confere).
 
 ## Status
 - [x] Esqueleto: `app.py` com login Google e navegação por módulo, conexão (`core/db.py`), migrations (`core/migrate.py`).
 - [x] Migration 001: usuários, clientes, fornecedores, vendedores, marcas, modelos, veículos (+ histórico de status), acessórios.
 - [x] CRUD com busca, exclusão ou inativação e reativação: clientes, fornecedores, vendedores, marcas/modelos, veículos, acessórios.
 - [x] Testes: validações, integração com Postgres e smoke das telas.
-- [ ] Criar o projeto Supabase e o OAuth Google; publicar no Streamlit Cloud (`docs/setup.md`).
-- [ ] Tela de usuários (admin cadastra e-mails e perfis).
+- [x] Projeto Supabase criado (migrations 001 e 002 aplicadas) e OAuth Google configurado localmente.
+- [ ] Publicar no Streamlit Cloud e liberar o professor (`docs/setup.md`, passo 5).
+- [x] Migration 002: RLS em todas as tabelas (aplicada no Supabase).
+- [x] Tela de usuários (admin) e menu por perfil (RN-29, RN-30).
 - [ ] Compras → Preparação → Estoque (movimentações) → Vendas → Financeiro.
