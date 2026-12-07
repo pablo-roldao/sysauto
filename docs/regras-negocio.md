@@ -113,14 +113,27 @@ Este documento guarda as decisões de negócio que definem o modelo de dados e o
 ## Financeiro
 
 - **RN-25 Contas financeiras.** Caixa e contas bancárias. O saldo de cada uma é sempre a soma das suas movimentações, nunca um campo editado.
+  - **Aporte / saldo inicial:** entrada de dinheiro que não vem de venda (capital dos sócios ou o saldo com que a conta começa). É um documento próprio (`operacoes_caixa`) que gera uma entrada.
+  - **Transferência:** saída na conta de origem e entrada na de destino, no mesmo valor e data; as contas precisam ser diferentes e ativas. No fluxo consolidado as duas pernas se anulam.
+  - O saldo pode ficar negativo (o sistema não bloqueia pagamento sem saldo); a tela mostra o saldo de cada conta ao escolher.
 - **RN-26 Contas a pagar e a receber.** O status é derivado:
   - `quitada` quando o valor recebido ou pago é igual ao valor da conta;
   - `vencida` quando o vencimento já passou e ainda há saldo;
   - `aberta` nos demais casos.
 
   Baixa parcial é permitida, e cada baixa gera uma movimentação numa conta financeira. Não há cálculo de juros nem multa.
+  - O valor da baixa fica entre R$ 0,01 e o saldo do título; título estornado ou quitado não recebe baixa.
+  - A data da baixa não é futura nem anterior à `data_operacao` do título.
+  - Valor pago/recebido = soma das baixas menos os estornos de baixa (derivado na view, nunca gravado).
+  - Estornar uma baixa grava uma nova baixa com `estorno_de` e motivo, estorna a movimentação, e o título volta a ter saldo.
+  - Com baixa viva, o documento de origem (compra, venda ou despesa) não pode ser cancelado: estorne a baixa antes.
 - **RN-27 Despesas gerais.** Contas a pagar manuais com categoria (aluguel, salários, impostos, marketing, energia/água/internet, outras). Permitem calcular o resultado líquido no BI.
-- **RN-28 Estorno.** Nenhum lançamento é editado nem apagado. Para corrigir, gera-se um lançamento de estorno que referencia o original.
+  - A despesa é um documento (`despesas`) com favorecido (ou fornecedor), valor, parcelas, 1º vencimento e data de competência; gera as contas a pagar com origem `despesa`.
+  - **Já paga:** cria o título e registra a baixa na mesma transação (uma parcela só, com a conta de onde saiu o dinheiro).
+  - Cancelar a despesa estorna os títulos; é bloqueado se algum já tiver baixa.
+- **RN-28 Estorno e fluxo de caixa.** Nenhum lançamento é editado nem apagado. Para corrigir, gera-se um lançamento de estorno que referencia o original.
+  - **Fluxo realizado:** movimentações por dia ou mês (entradas, saídas, líquido), com saldo acumulado a partir do saldo da véspera do período; pode ser filtrado por conta.
+  - **Fluxo previsto:** parte do saldo atual de todas as contas e soma os saldos dos títulos em aberto pelo vencimento (a receber entra, a pagar sai). Títulos vencidos entram na data de hoje.
 
 ## Acesso
 
@@ -141,7 +154,7 @@ Este documento guarda as decisões de negócio que definem o modelo de dados e o
   | Compras | E | – | E | – |
   | Preparação | E | – | – | E |
   | Vendas | E | E | – | – |
-  | Financeiro (contas, contas a pagar e a receber, baixas, despesas) | E | – | E | – |
+  | Financeiro (contas, contas a pagar e a receber, baixas, despesas, fluxo de caixa) | E | – | E | – |
   | Usuários | E | – | – | – |
 
   O financeiro vê fornecedores e consulta o estoque porque a compra depende do vendedor particular e do veículo.

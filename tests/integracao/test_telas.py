@@ -25,6 +25,8 @@ PAGINAS = [
     "pages/financeiro/contas_financeiras.py",
     "pages/financeiro/contas_pagar.py",
     "pages/financeiro/contas_receber.py",
+    "pages/financeiro/despesas.py",
+    "pages/financeiro/fluxo_caixa.py",
     "pages/preparacao/preparacao.py",
     "pages/vendas/vendas.py",
 ]
@@ -326,3 +328,72 @@ def test_aprovar_venda_pela_tela_e_recibo():
     at = selecionar_linha(abrir("pages/vendas/vendas.py"), "vd_tabela")
     assert at.get("download_button"), "recibo disponível para venda aprovada"
     assert at.button(key="vd_cancelar").disabled is False
+
+
+# ---------------------------------------------------------------- financeiro
+
+
+def test_baixa_pela_tela_de_contas_a_pagar():
+    from services import financeiro
+
+    _compra_aprovada()  # gera a conta a pagar do IPVA (1.000 ao DETRAN-PE)
+    [caixa] = financeiro.listar_contas()
+    at = selecionar_linha(abrir("pages/financeiro/contas_pagar.py"), "cp_tabela")
+    at.button(key="cp_baixar").click().run()
+    assert at.number_input(key="cpb_valor").value == 1000.0  # começa no saldo
+    at.selectbox(key="cpb_conta").set_value(caixa["id"])
+    at.button(key="cpb_salvar").click().run()
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+
+    [titulo] = financeiro.listar_contas_pagar()
+    assert titulo["status"] == "quitada"
+    at = selecionar_linha(abrir("pages/financeiro/contas_pagar.py"), "cp_tabela")
+    assert list(at.dataframe[0].value["Status"]) == ["Quitada"]
+    assert at.button(key="cp_baixar").disabled
+    assert list(at.dataframe[1].value["Tipo"]) == ["Baixa"]
+
+
+def test_aporte_pela_tela_de_contas_financeiras():
+    from services import financeiro
+
+    conta = financeiro.criar_conta({"nome": "Banco X", "tipo": "banco"}, USUARIO)
+    at = abrir("pages/financeiro/contas_financeiras.py")
+    at.button(key="cf_aporte").click().run()
+    at.selectbox(key="ap_conta").set_value(conta)
+    at.number_input(key="ap_valor").set_value(25000.0)
+    at.text_input(key="ap_descricao").input("Saldo inicial")
+    at.button(key="ap_salvar").click().run()
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+
+    at = selecionar_linha(abrir("pages/financeiro/contas_financeiras.py"), "contas_financeiras_tabela")
+    assert list(at.dataframe[0].value["Saldo"]) == ["R$ 25.000,00"]
+    assert list(at.dataframe[1].value["Saldo"]) == ["R$ 25.000,00"]  # extrato com saldo corrido
+
+
+def test_despesa_pela_tela_e_fluxo_de_caixa():
+    from services import financeiro
+
+    caixa = financeiro.criar_conta({"nome": "Caixa", "tipo": "caixa"}, USUARIO)
+    at = abrir("pages/financeiro/despesas.py")
+    at.button(key="dp_nova").click().run()
+    at.selectbox(key="dpf_categoria").set_value("utilidades")
+    at.text_input(key="dpf_descricao").input("Conta de energia")
+    at.text_input(key="dpf_favorecido").input("Neoenergia")
+    at.number_input(key="dpf_valor").set_value(480.0)
+    at.toggle(key="dpf_ja_paga").set_value(True).run()
+    at.selectbox(key="dpf_conta").set_value(caixa)
+    at.button(key="dpf_salvar").click().run()
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+
+    at = abrir("pages/financeiro/despesas.py")
+    assert list(at.dataframe[0].value["Situação"]) == ["Quitada"]
+
+    at = abrir("pages/financeiro/fluxo_caixa.py")
+    assert not at.exception, at.exception
+    assert at.metric[3].value == "R$ -480,00"  # saldo final
+    assert list(at.dataframe[0].value["Saídas"]) == ["R$ 480,00"]
+    at.segmented_control(key="fc_visao").set_value("previsto").run()
+    assert not at.exception, at.exception

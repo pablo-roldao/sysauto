@@ -21,6 +21,8 @@ MATRIZ: dict[str, dict[str, str]] = {
     "contas_financeiras": {"admin": EDITA, "financeiro": EDITA},
     "contas_pagar":   {"admin": EDITA, "financeiro": EDITA},
     "contas_receber": {"admin": EDITA, "financeiro": EDITA},
+    "despesas":       {"admin": EDITA, "financeiro": EDITA},
+    "fluxo_caixa":    {"admin": EDITA, "financeiro": EDITA},
     "usuarios":       {"admin": EDITA},
 }
 

@@ -1,6 +1,6 @@
 # SysAuto: Modelo de dados (MER)
 
-Gerado a partir de `db/migrations/` (001 a 005). As regras de negócio citadas (RN-xx) estão em `docs/regras-negocio.md`.
+Gerado a partir de `db/migrations/` (001 a 006). As regras de negócio citadas (RN-xx) estão em `docs/regras-negocio.md`.
 
 ## Convenções
 - **Chave primária:** toda tabela tem `id bigint GENERATED ALWAYS AS IDENTITY`.
@@ -9,7 +9,7 @@ Gerado a partir de `db/migrations/` (001 a 005). As regras de negócio citadas (
 - **Dinheiro:** `numeric(12,2)`.
 - **Datas:** toda transação tem `data_operacao` (data de negócio, usada pelo BI, RN-32), separada de `created_at`.
 - **Valores derivados:** saldo, custo e status de título não são gravados. Saem do livro-razão pelas views, que usam `security_invoker`.
-- **Imutabilidade:** as movimentações de estoque, as movimentações financeiras e os históricos de status são imutáveis. Um trigger recusa `UPDATE` e `DELETE`, e a correção é feita por estorno (`estorno_de`).
+- **Imutabilidade:** as movimentações de estoque, as movimentações financeiras, as baixas e os históricos de status são imutáveis. Um trigger recusa `UPDATE` e `DELETE`, e a correção é feita por estorno (`estorno_de`).
 - **RLS:** está ligado em todas as tabelas, sem políticas. Isso fecha a API pública do Supabase. O app conecta como `postgres` e não é afetado.
 
 ## Diagrama
@@ -159,7 +159,7 @@ erDiagram
         bigint conta_financeira_id FK
         text tipo "entrada|saida"
         numeric valor "> 0"
-        text origem "compra|venda"
+        text origem "compra|venda|aporte|transferencia|baixa_pagar|baixa_receber"
         bigint documento_id
         bigint estorno_de FK "único"
         date data_operacao
@@ -169,7 +169,7 @@ erDiagram
         bigint fornecedor_id FK "nulo para credor de débito"
         text favorecido
         text descricao
-        text origem "compra_veiculo|debito_veiculo|compra_acessorio|servico_preparacao|devolucao_venda"
+        text origem "compra_veiculo|debito_veiculo|compra_acessorio|servico_preparacao|devolucao_venda|despesa"
         bigint documento_id
         smallint parcela
         smallint total_parcelas
@@ -260,6 +260,38 @@ erDiagram
         date data_operacao
         timestamptz estornada_em
     }
+    baixas {
+        bigint id PK
+        bigint conta_pagar_id FK "um dos dois"
+        bigint conta_receber_id FK "um dos dois"
+        bigint conta_financeira_id FK
+        numeric valor "> 0"
+        date data_operacao
+        bigint estorno_de FK "UNIQUE"
+        text motivo "do estorno"
+    }
+    operacoes_caixa {
+        bigint id PK
+        text tipo "aporte|transferencia"
+        bigint conta_origem_id FK "só transferência"
+        bigint conta_destino_id FK
+        numeric valor "> 0"
+        text descricao
+        date data_operacao
+        timestamptz estornada_em
+    }
+    despesas {
+        bigint id PK
+        text categoria "aluguel|salarios|impostos|marketing|utilidades|outras"
+        text descricao
+        bigint fornecedor_id FK "opcional"
+        text favorecido
+        numeric valor "> 0"
+        smallint parcelas "1 a 60"
+        date primeiro_vencimento
+        date data_operacao "competência"
+        timestamptz estornada_em "cancelamento"
+    }
 
     marcas ||--o{ modelos : "tem"
     modelos ||--o{ veiculos : "classifica"
@@ -295,6 +327,12 @@ erDiagram
     veiculos |o--o{ venda_pagamentos : "entra na troca"
     clientes |o--o{ contas_receber : "deve"
     fornecedores |o--o{ contas_receber : "deve"
+    contas_pagar ||--o{ baixas : "é paga por"
+    contas_receber ||--o{ baixas : "é recebida por"
+    contas_financeiras ||--o{ baixas : "movimenta"
+    baixas |o--o| baixas : "estorna"
+    contas_financeiras ||--o{ operacoes_caixa : "recebe"
+    fornecedores |o--o{ despesas : "recebe"
 ```
 
 `documento_id` liga uma movimentação ou um título ao documento que o gerou, junto com `origem`. É uma referência polimórfica, então não há FK.
@@ -305,6 +343,9 @@ erDiagram
 | `preparacao` (estoque) | `pecas_veiculo.id` |
 | `servico_preparacao` (conta a pagar) | `servicos_preparacao.id` |
 | `venda`, `troca`, `devolucao_venda`, `venda_*`, `retorno_financiamento` | `vendas.id` |
+| `baixa_pagar`, `baixa_receber` (caixa) | `baixas.id` |
+| `aporte`, `transferencia` (caixa) | `operacoes_caixa.id` |
+| `despesa` (conta a pagar) | `despesas.id` |
 | `ajuste` | nulo |
 
 ## Views (derivados, `security_invoker`)
@@ -322,15 +363,16 @@ erDiagram
 
 A saída de venda fica fora da conta, para o custo continuar visível depois da venda (margem). |
 | `vw_saldo_acessorios` | Por acessório: `saldo` = Σ entradas − Σ saídas, `valor_estoque` = Σ custos de entrada − Σ custos de saída, `custo_medio` = valor_estoque ÷ saldo (custo médio móvel) e `abaixo_minimo`. |
-| `vw_contas_pagar` | Título com `valor_pago` (0 até existirem baixas), `saldo` e status derivado: `estornada`, `quitada`, `vencida` (vencimento passado com saldo) ou `aberta`. |
+| `vw_contas_pagar` | Título com `valor_pago` = Σ baixas − Σ estornos de baixa, `saldo` = valor − pago, `ultima_baixa` (data da última baixa não estornada, para medir atraso) e status derivado: `estornada`, `quitada`, `vencida` (vencimento passado com saldo) ou `aberta`. |
 | `vw_saldo_contas_financeiras` | Conta com `saldo` = Σ entradas − Σ saídas. |
-| `vw_contas_receber` | Espelho de `vw_contas_pagar`: `valor_recebido` (0 até existirem baixas), `saldo` e status derivado. |
+| `vw_contas_receber` | Espelho de `vw_contas_pagar`: `valor_recebido`, `saldo`, `ultima_baixa` e status derivado. |
+| `vw_despesas` | Despesa com nome do fornecedor, `valor_pago` (soma dos títulos) e `situacao`: `cancelada`, `quitada`, `vencida` (algum título vencido) ou `aberta`. |
 | `vw_servicos_preparacao` | Serviço com placa, veículo e nome do prestador. |
 | `vw_vendas` | Venda com cliente, vendedor, veículos e acessórios em texto, `total` = Σ quantidade × preço, `total_pagamentos`, `sinal` e `situacao` (`vencido` quando o orçamento passou de `valido_ate`). |
 
 ## Regras garantidas pelo banco
 - **Saldo de estoque:** o trigger `checar_saldo_estoque` trava a linha do item e recusa acessório com saldo negativo ou veículo com saldo fora de {0, 1} (entrada dupla, saída sem entrada).
-- **Imutabilidade:** o trigger `impedir_alteracao` está nos livros-razão, nos históricos (de veículo, compra, serviço e venda) e em `pecas_veiculo`.
+- **Imutabilidade:** o trigger `impedir_alteracao` está nos livros-razão, nas baixas, nos históricos (de veículo, compra, serviço e venda) e em `pecas_veiculo`.
 - **Unicidade:**
   - placa e chassi são únicos entre os veículos não vendidos (índices parciais);
   - um veículo não fica em duas compras vivas (`compras_veiculo_vivo_uk`);
@@ -342,4 +384,6 @@ A saída de venda fica fora da conta, para o custo continuar visível depois da 
   - documento obrigatório fora de ajuste;
   - forma de pagamento da venda × campos (conta, parcelas, financeira e retorno, veículo da troca), e sinal só à vista;
   - item de venda (veículo XOR acessório, veículo com quantidade 1);
-  - estorno de título com os três campos juntos.
+  - estorno de título, de despesa e de operação de caixa com os três campos juntos;
+  - baixa de um título só (pagar XOR receber), e estorno de baixa com motivo;
+  - aporte sem conta de origem, transferência com origem diferente do destino.

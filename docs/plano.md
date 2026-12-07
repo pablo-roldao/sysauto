@@ -2,7 +2,7 @@
 
 Nov 16, 2026 · @Pablo Roldão
 
-> **Atualizado em 07/12:** o dia 1 e os prompts 3 (usuários, perfis, RLS), 4 (Compras) e 5 (Preparação e Vendas) estão concluídos. Próximo: prompt 6 (Financeiro). As regras de negócio detalhadas estão em `docs/regras-negocio.md` (RN-01 a RN-34). Quando este plano e as RN divergirem, **valem as RN**.
+> **Atualizado em 07/12:** o dia 1 e os prompts 3 (usuários, perfis, RLS), 4 (Compras), 5 (Preparação e Vendas) e 6 (Financeiro) estão concluídos: os módulos da 1ª VA estão completos no código. Próximo: prompt 7 (documentação da 1ª VA). As regras de negócio detalhadas estão em `docs/regras-negocio.md` (RN-01 a RN-34). Quando este plano e as RN divergirem, **valem as RN**.
 
 ## Resumo da atividade
 
@@ -132,7 +132,7 @@ A 1ª VA foi comprimida em três dias seguidos, de 06/12 até a entrega (08/12),
 | --- | --- | --- | --- | --- |
 | Dia 1 ✅ | dom 06/12 | Contexto, regras de negócio, esqueleto, conexão, cadastros | **Feito:** `CLAUDE.md`, `docs/regras-negocio.md`, `docs/setup.md`, migration 001 no Supabase, 6 CRUDs, 78 testes, repositório no GitHub | 0, 1, 2 |
 | Dia 2 (\~4h) | seg 07/12 (hoje) | 1) ✅ OAuth + tela de usuários + perfis + RLS (deploy: seguir `docs/setup.md`, passo 5); 2) ✅ Compras → Estoque → Contas a pagar (migrations 003 e 004 no Supabase); 3) ✅ Preparação; 4) ✅ Vendas (migration 005, 208 testes) | Na URL pública, a compra aprovada põe o veículo `em_preparacao` e gera conta a pagar; o serviço concluído soma custo e gera conta a pagar; a venda aprovada baixa o estoque e gera contas a receber | 3, 4, 5 |
-| Dia 3 (\~3h) | ter 08/12 (antes da entrega) | Financeiro (baixas e fluxo de caixa), documentação técnica, README, teste do fluxo na URL, ZIP de entrega | ZIP sem segredos anexado no Classroom e app no ar | 6, 7, 7b |
+| Dia 3 (\~3h) | ter 08/12 (antes da entrega) | ✅ Financeiro (migration 006, adiantado para 07/12, 239 testes), documentação técnica, README, teste do fluxo na URL, ZIP de entrega | ZIP sem segredos anexado no Classroom e app no ar | 6, 7, 7b |
 
 **Modelagem incremental.** Em vez de um `001_schema.sql` único, cada módulo traz sua migration (`002_...`, `003_...`) e atualiza `docs/mer.md`. A 001 já aplicada nunca é editada.
 
@@ -292,7 +292,21 @@ Vendas:
 Mesmas regras do CLAUDE.md (transação única, estorno, usuario_email, data_operacao). Reaproveite as funções internas de estoque, financeiro e veiculos criadas no prompt 4, e amplie os CHECKs de origem e a vw_estoque_veiculos numa migration nova (nunca edite a 003/004). Contas a receber nasce aqui, espelhando contas_pagar. Escreva os testes dos services.
 ```
 
-### 6 — Financeiro (dia 3, 08/12)
+### 6 — Financeiro ✅ feito (07/12)
+
+O que foi entregue:
+- migration 006 (`baixas`, `operacoes_caixa`, `despesas`, views de títulos com valor pago derivado, `vw_despesas`);
+- baixas e estornos em `services/financeiro.py`, `services/despesas.py`, `services/fluxo_caixa.py`;
+- telas: Contas financeiras (aporte, transferência, extrato), Contas a pagar/receber (baixa e estorno, filtro de vencimento), Despesas, Fluxo de caixa (realizado/previsto, dia/mês, gráfico);
+- `tests/integracao/test_ponta_a_ponta.py` (compra → preparação → venda com troca e financiamento → baixas, saldos conferidos à mão) e `tests/services/test_arquitetura.py` (títulos só pelos services, páginas sem banco).
+
+O que a documentação (7) e a carga histórica (8) precisam saber:
+- **Atraso de pagamento para o BI:** `vw_contas_pagar.ultima_baixa` × `vencimento` (o mesmo em `vw_contas_receber`).
+- **Resultado líquido no BI:** receita = vendas aprovadas (`data_venda`) + `retorno_financiamento`; custo = custo total dos veículos vendidos (`vw_estoque_veiculos`); despesas = `despesas` por `data_operacao` (competência).
+- **Baixas aceitam data retroativa** (`data=` em `baixar_conta_pagar/receber`, nunca antes da `data_operacao` do título). Aporte e transferência também.
+
+Prompt original:
+
 
 ```
 Implemente o Financeiro, que consolida o que os outros módulos geram (RN-25 a 28):
@@ -312,6 +326,7 @@ Confirme que nenhum título de compra, preparação ou venda é criado fora dos 
 ```
 Leia o código, as migrations, docs/regras-negocio.md e docs/mer.md e escreva docs/documentacao_1VA.md seguindo os tópicos do enunciado: 1) descrição do sistema (contexto, objetivo, escopo); 2) módulos e relação entre eles; 3) modelo de dados (MER + entidades principais); 4) integração entre módulos, com diagrama de sequência do fluxo compra -> preparação -> venda -> financeiro; 5) regras de negócio (RN-xx) e justificativas; 6) arquitetura e por que foi escolhida.
 Use só o que existe no código. Marque com [CONFERIR] o que não tiver certeza.
+O fluxo do item 4 está exercitado de ponta a ponta em tests/integracao/test_ponta_a_ponta.py (use os valores dele como exemplo numérico), e as regras de camada estão em tests/services/test_arquitetura.py: cite os dois como evidência da integração e da arquitetura.
 ```
 
 ### 7b — Pacote de entrega (dia 3, 08/12)
@@ -334,7 +349,7 @@ Sem isso o login dele é recusado.
 ### 8 — Carga histórica (S4)
 
 ```
-Preciso de volume para análise temporal (RN-33). Crie scripts/carga_historica.py que gera 6 meses de operação chamando os services do sistema, nunca INSERT direto, com data_operacao retroativa (created_at continua sendo o momento real, regra 5 do CLAUDE.md): compras de veículos, preparações e vendas com sazonalidade (mais vendas no início do mês e em dezembro), veículos que ficam parados por meses, alguns cancelamentos, títulos pagos com atraso e alguns em aberto. Marque tudo com um lote_id para eu poder limpar. Os services de compra, preparação e venda já aceitam data (data_operacao no rascunho/orçamento; data= em aprovar, concluir, cancelar). Orçamento retroativo já vencido é aceito: use para gerar orçamentos perdidos. Antes, me mostre o que ainda falta aceitar data (baixas) e como fica o lote_id.
+Preciso de volume para análise temporal (RN-33). Crie scripts/carga_historica.py que gera 6 meses de operação chamando os services do sistema, nunca INSERT direto, com data_operacao retroativa (created_at continua sendo o momento real, regra 5 do CLAUDE.md): compras de veículos, preparações e vendas com sazonalidade (mais vendas no início do mês e em dezembro), veículos que ficam parados por meses, alguns cancelamentos, títulos pagos com atraso e alguns em aberto. Marque tudo com um lote_id para eu poder limpar. Todos os services já aceitam data retroativa (data_operacao no rascunho da compra, no orçamento e na despesa; data= em aprovar venda, concluir serviço, cancelar, baixar, aporte e transferência). Orçamento retroativo já vencido é aceito: use para gerar orçamentos perdidos. Antes, me mostre como fica o lote_id.
 ```
 
 ### 9 — KPIs (S5)

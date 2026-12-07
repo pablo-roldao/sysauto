@@ -95,4 +95,5 @@ Conexão: **Session pooler do Supabase, porta 5432**, usuário `postgres.<projec
 - [x] Tela de usuários (admin) e menu por perfil (RN-29, RN-30).
 - [x] Compras (migrations 003 e 004): compra de veículo e de acessórios com rascunho, aprovação e cancelamento por estorno; livro-razão de estoque; contas financeiras; contas a pagar; telas de Compras, Contas financeiras e Contas a pagar; estoque com custo, dias, saldo, custo médio e ajuste de inventário. MER em `docs/mer.md`.
 - [x] Preparação e Vendas (migration 005): serviços e peças no custo do veículo, liberação para venda; orçamento com reserva e sinal, pagamento misto (à vista, cartão, financiamento com retorno, parcelado, troca), aprovação e cancelamento por estorno, recibo HTML; contas a receber; RN-34 (abaixo do custo só admin).
-- [ ] Financeiro: baixas, aporte/transferência, despesas gerais, fluxo de caixa.
+- [x] Financeiro (migration 006): aporte/saldo inicial e transferência com extrato; baixa parcial de contas a pagar e a receber com estorno; despesas gerais (inclusive já pagas); fluxo de caixa realizado e previsto; teste de ponta a ponta e teste de arquitetura (títulos só pelos services, páginas sem banco). Os módulos da 1ª VA estão completos no código.
+- [ ] Documentação da 1ª VA (prompt 7) e carga histórica (prompt 8).

@@ -28,7 +28,8 @@ def test_vendedor():
 
 def test_financeiro():
     assert paginas_visiveis("financeiro") == {"inicio", "fornecedores", "veiculos", "acessorios",
-                                              "compras", "contas_financeiras", "contas_pagar", "contas_receber"}
+                                              "compras", "contas_financeiras", "contas_pagar", "contas_receber",
+                                              "despesas", "fluxo_caixa"}
     assert pode_editar("financeiro", "compras") and pode_editar("financeiro", "fornecedores")
     assert not pode_editar("financeiro", "veiculos")
 
