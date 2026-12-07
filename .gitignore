@@ -1,0 +1,13 @@
+# segredos: nunca versionar
+.streamlit/secrets.toml
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# editores / SO
+.idea/
+.vscode/
+.DS_Store

@@ -1,0 +1,85 @@
+# SysAuto: ERP simplificado de uma corretora de veículos seminovos
+
+## Projeto
+Trabalho prático da disciplina **Sistemas de Informação e suas Tecnologias** (UFAPE, BCC, 2026.2, Prof. Assuero Ximenes). Enunciado: `docs/enunciado.pdf`.
+- **1ª VA:** ERP com módulos integrados (Cadastro, Compras, Vendas, Estoque, Operacional, Financeiro, Autenticação), documentação técnica com MER.
+- **2ª VA:** módulo de BI/dashboard dentro do mesmo app, lendo **apenas** dados gerados pelo ERP (proibido usar dados externos ou simulados no dashboard).
+- Critérios do enunciado que guiam o projeto: nenhum módulo isolado; operações de um módulo impactam outros; histórico com timestamps; nada sobrescrito; volume de dados suficiente para análise temporal.
+
+## Empresa
+Corretora de veículos seminovos. **As regras detalhadas estão em `docs/regras-negocio.md` (RN-01 a RN-33). Leia antes de mexer em services ou no modelo de dados.**
+- **Compras:** adquire veículos de particulares, à vista ou parcelado. Débitos do veículo (gravame, IPVA, multa) podem ser descontados do vendedor e viram contas a pagar.
+- **Operacional (preparação):** serviços de mecânica, funilaria, estética, elétrica e documentação, feitos por fornecedor (gera conta a pagar ao concluir) ou equipe própria. Peças do estoque podem ser usadas no veículo. O veículo só fica `disponivel` sem serviço em aberto.
+- **Vendas:** orçamento com validade (reserva o veículo) → aprovação. Vende veículos e acessórios, com pagamento misto: dinheiro, PIX, transferência, cartão, financiamento bancário (com retorno), parcelado próprio e troca. A troca é forma de pagamento e dá entrada do usado no estoque.
+- **Estoque:** veículos (item único por placa/chassi; `em_preparacao → disponivel → reservado → vendido`) e acessórios/peças (quantidade e custo médio).
+- **Financeiro:** contas financeiras (caixa/banco), contas a pagar (compras, débitos, serviços, devoluções, despesas gerais), contas a receber (vendas, parcelas, financeira) e fluxo de caixa.
+- **Custo do veículo** = aquisição + serviços concluídos + peças usadas, calculado em view. É a base da margem por veículo.
+- **Fora do escopo:** consignação, comissão, juros/multa, garantia, conferência de caixa.
+
+## Stack (obrigatória, sem alternativas)
+- Python 3.12
+- Streamlit (interface e navegação multipágina)
+- PostgreSQL hospedado no Supabase (acesso via driver Postgres, SQL explícito)
+- Login Google com `st.login()` / `st.user` / `st.logout()` nativos do Streamlit
+- Deploy no Streamlit Community Cloud
+- Código no GitHub
+
+## Arquitetura
+```
+app.py              # ponto de entrada: exige login, monta a navegação (st.navigation)
+pages/              # SÓ interface: formulários, tabelas, gráficos. Chama services/.
+pages/_ui.py        #   componentes reutilizáveis (Crud: busca + tabela + diálogos)
+services/           # regras de negócio, validações e controle de transação
+repositories/       # SQL, uma área por entidade/agregado. Recebem a conexão/transação.
+core/               # conexão com o banco, auth (usuário logado), config/secrets
+db/migrations/      # SQL versionado: 001_xxx.sql, 002_xxx.sql... nunca editar um já aplicado
+tests/services/     # pytest: regras puras (sem banco)
+tests/integracao/   # pytest contra Postgres temporário (pgserver) + telas via streamlit AppTest
+docs/               # enunciado, documentação técnica, MER
+```
+Fluxo de dependência: `pages → services → repositories → core`. Nunca o contrário, nunca pulando camada.
+
+## Regras invioláveis
+1. **Auditoria:** toda tabela/operação grava `created_at` (timestamptz, default `now()`) e `usuario_email` (e-mail de `st.user`, repassado pelo service). Sem exceção.
+2. **Transações são imutáveis:** registros de compra, venda, movimentação de estoque, lançamento financeiro e serviço de preparação nunca recebem `DELETE` nem `UPDATE` de valores. Cancelamento = novo registro de estorno que referencia o original. Cadastros (clientes, fornecedores, acessórios...) podem ser editados e inativados, nunca apagados se já tiverem transações.
+3. **Atomicidade:** operação que mexe em mais de uma tabela (ex.: venda → estoque → contas a receber) roda numa única transação de banco, aberta e confirmada no service. Falhou uma parte, desfaz tudo.
+4. **Camadas:** páginas nunca acessam o banco direto, nem importam `repositories/` ou `core/db`. SQL só em `repositories/`.
+5. **Data da operação ≠ auditoria:** toda transação tem `data_operacao` (data de negócio, usada pelo BI), separada de `created_at` (momento real da gravação). A carga histórica retroativa preenche só `data_operacao`.
+6. **Dinheiro:** valores monetários em `NUMERIC(12,2)` no banco e `Decimal` no Python. Nunca `float`.
+7. **Segredos:** só em `.streamlit/secrets.toml`, que está no `.gitignore`. No Community Cloud, configurados no painel de Secrets. Nunca em código, commit, log ou mensagem de erro.
+
+## Comandos
+```bash
+# ambiente (Python 3.12 via uv; .python-version fixa a versão)
+uv venv --python 3.12 && source .venv/bin/activate
+uv pip install -r requirements-dev.txt
+
+# segredos locais (copiar o modelo e preencher; passo a passo em docs/setup.md)
+cp .streamlit/secrets.toml.example .streamlit/secrets.toml
+
+# migrations no banco configurado (Supabase)
+python -m core.migrate             # aplica pendentes
+python -m core.migrate --status    # lista aplicadas/pendentes
+
+# rodar o app
+streamlit run app.py
+
+# testes (sobem um Postgres temporário próprio; nunca tocam o Supabase)
+pytest
+pytest tests/services -q           # só regras puras, sem banco
+```
+Conexão: **Session pooler do Supabase, porta 5432**, usuário `postgres.<project-ref>`, `sslmode=require`. A conexão direta é só IPv6 e não funciona no Streamlit Cloud. `DATABASE_URL` no ambiente sobrepõe o `secrets.toml` (usado pelos testes).
+
+## Padrões de código
+- Service: valida e normaliza com `services/validacoes.py`, abre `with erros_do_banco(), transacao() as conn:` e chama os repositories. Erros para o usuário são `RegraNegocioError`.
+- Excluir cadastro: `repositories/_base.excluir_ou_inativar` (DELETE em savepoint; se a FK recusar, inativa).
+- Página: `usuario_atual().email` vai como `usuario_email` para o service; nunca importar `repositories` nem `core.db`.
+
+## Status
+- [x] Esqueleto: `app.py` com login Google e navegação por módulo, conexão (`core/db.py`), migrations (`core/migrate.py`).
+- [x] Migration 001: usuários, clientes, fornecedores, vendedores, marcas, modelos, veículos (+ histórico de status), acessórios.
+- [x] CRUD com busca, exclusão ou inativação e reativação: clientes, fornecedores, vendedores, marcas/modelos, veículos, acessórios.
+- [x] Testes: validações, integração com Postgres e smoke das telas.
+- [ ] Criar o projeto Supabase e o OAuth Google; publicar no Streamlit Cloud (`docs/setup.md`).
+- [ ] Tela de usuários (admin cadastra e-mails e perfis).
+- [ ] Compras → Preparação → Estoque (movimentações) → Vendas → Financeiro.

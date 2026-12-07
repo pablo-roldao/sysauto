@@ -1,0 +1,195 @@
+"""Componentes de interface reutilizáveis pelas telas de cadastro. Só interface:
+quem acessa dados são as funções de services/ passadas como parâmetro."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any
+
+import pandas as pd
+import streamlit as st
+
+from services.erros import RegraNegocioError
+
+MENSAGEM_EXCLUSAO = {
+    "excluido": "Registro excluído.",
+    "inativado": "Registro com movimentação: foi inativado em vez de excluído.",
+}
+
+
+def avisar(mensagem: str) -> None:
+    """Guarda uma mensagem para mostrar depois do st.rerun()."""
+    st.session_state["_aviso"] = mensagem
+
+
+def mostrar_aviso() -> None:
+    mensagem = st.session_state.pop("_aviso", None)
+    if mensagem:
+        st.toast(mensagem, icon=":material/check_circle:")
+
+
+def formatar_documento(doc: str | None) -> str:
+    doc = doc or ""
+    if len(doc) == 11:
+        return f"{doc[:3]}.{doc[3:6]}.{doc[6:9]}-{doc[9:]}"
+    if len(doc) == 14:
+        return f"{doc[:2]}.{doc[2:5]}.{doc[5:8]}/{doc[8:12]}-{doc[12:]}"
+    return doc
+
+
+def formatar_moeda(valor: Decimal | float | None) -> str:
+    if valor is None:
+        return ""
+    texto = f"{Decimal(valor):,.2f}"
+    return "R$ " + texto.replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def executar(acao: Callable[[], Any], sucesso: str | None = None) -> bool:
+    """Roda uma ação de service mostrando o erro de regra de negócio na tela."""
+    try:
+        resultado = acao()
+    except RegraNegocioError as erro:
+        st.error(str(erro))
+        return False
+    avisar(MENSAGEM_EXCLUSAO.get(resultado, sucesso) if isinstance(resultado, str) else (sucesso or "Salvo."))
+    return True
+
+
+@dataclass
+class Crud:
+    """Tela padrão: busca, tabela com seleção, Novo/Editar/Excluir/Reativar em diálogo."""
+
+    chave: str
+    titulo: str
+    colunas: dict[str, str]  # coluna do registro -> rótulo
+    carregar: Callable[[str, bool], list[dict]]
+    formulario: Callable[[dict | None], dict]  # desenha os campos e devolve os valores
+    criar: Callable[[dict], Any]
+    editar: Callable[[int, dict], Any]
+    excluir: Callable[[int], str]
+    reativar: Callable[[int], Any]
+    descrever: Callable[[dict], str] = lambda r: r.get("nome", f"#{r['id']}")
+    formatadores: dict[str, Callable[[Any], Any]] = field(default_factory=dict)
+    config_colunas: dict[str, Any] = field(default_factory=dict)
+    nome_singular: str = "registro"
+    filtros_extras: Callable[[], None] | None = None
+
+    def _dialogo_form(self, registro: dict | None) -> None:
+        titulo = f"Editar {self.nome_singular}" if registro else f"Novo {self.nome_singular}"
+
+        @st.dialog(titulo, width="large")
+        def dialogo() -> None:
+            dados = self.formulario(registro)
+            if st.button("Salvar", type="primary", key=f"{self.chave}_salvar"):
+                if registro:
+                    ok = executar(lambda: self.editar(registro["id"], dados), f"{self.nome_singular.capitalize()} atualizado.")
+                else:
+                    ok = executar(lambda: self.criar(dados), f"{self.nome_singular.capitalize()} cadastrado.")
+                if ok:
+                    st.rerun()
+
+        dialogo()
+
+    def _dialogo_excluir(self, registro: dict) -> None:
+        @st.dialog(f"Excluir {self.nome_singular}")
+        def dialogo() -> None:
+            st.write(f"Excluir **{self.descrever(registro)}**?")
+            st.caption("Se houver movimentação vinculada, o registro será inativado em vez de excluído.")
+            c1, c2 = st.columns(2)
+            if c1.button("Confirmar", type="primary", key=f"{self.chave}_conf_excluir", width="stretch"):
+                if executar(lambda: self.excluir(registro["id"])):
+                    st.rerun()
+            if c2.button("Cancelar", key=f"{self.chave}_canc_excluir", width="stretch"):
+                st.rerun()
+
+        dialogo()
+
+    def _tabela(self, registros: list[dict]) -> dict | None:
+        if not registros:
+            st.info("Nenhum registro encontrado.")
+            return None
+        linhas = []
+        for r in registros:
+            linha = {}
+            for coluna, rotulo in self.colunas.items():
+                valor = r.get(coluna)
+                formatador = self.formatadores.get(coluna)
+                linha[rotulo] = formatador(valor) if formatador else valor
+            linha["Ativo"] = "Sim" if r.get("ativo", True) else "Não"
+            linhas.append(linha)
+        evento = st.dataframe(
+            pd.DataFrame(linhas),
+            hide_index=True,
+            width="stretch",
+            on_select="rerun",
+            selection_mode="single-row",
+            key=f"{self.chave}_tabela",
+            column_config=self.config_colunas,
+        )
+        selecionadas = evento.selection.rows
+        return registros[selecionadas[0]] if selecionadas else None
+
+    def render(self) -> None:
+        mostrar_aviso()
+        st.title(self.titulo)
+        c_busca, c_inativos = st.columns([4, 1], vertical_alignment="bottom")
+        busca = c_busca.text_input("Buscar", key=f"{self.chave}_busca", placeholder="Digite para filtrar")
+        inativos = c_inativos.toggle("Mostrar inativos", key=f"{self.chave}_inativos")
+        if self.filtros_extras:
+            self.filtros_extras()
+
+        try:
+            registros = self.carregar(busca, inativos)
+        except RegraNegocioError as erro:
+            st.error(str(erro))
+            return
+
+        b1, b2, b3, b4, _ = st.columns([1, 1, 1, 1, 4])
+        novo = b1.button("Novo", icon=":material/add:", key=f"{self.chave}_novo", width="stretch")
+        selecionado = self._tabela(registros)
+        st.caption(f"{len(registros)} registro(s). Selecione uma linha para editar, excluir ou reativar.")
+
+        editar = b2.button("Editar", icon=":material/edit:", key=f"{self.chave}_editar",
+                           disabled=selecionado is None, width="stretch")
+        excluir = b3.button("Excluir", icon=":material/delete:", key=f"{self.chave}_excluir",
+                            disabled=selecionado is None or not selecionado.get("ativo", True),
+                            width="stretch")
+        reativar = b4.button("Reativar", icon=":material/restore:", key=f"{self.chave}_reativar",
+                             disabled=selecionado is None or selecionado.get("ativo", True),
+                             width="stretch")
+
+        if novo:
+            self._dialogo_form(None)
+        elif editar and selecionado:
+            self._dialogo_form(selecionado)
+        elif excluir and selecionado:
+            self._dialogo_excluir(selecionado)
+        elif reativar and selecionado:
+            if executar(lambda: self.reativar(selecionado["id"]), f"{self.nome_singular.capitalize()} reativado."):
+                st.rerun()
+
+
+def selecionar_opcao(rotulo: str, opcoes: dict[str, str], atual: str | None, chave: str) -> str:
+    """selectbox que mostra rótulos amigáveis e devolve o código."""
+    codigos = list(opcoes)
+    indice = codigos.index(atual) if atual in codigos else 0
+    return st.selectbox(rotulo, codigos, index=indice, format_func=opcoes.get, key=chave)
+
+
+UFS_LISTA = ["", "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA",
+             "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"]
+
+
+def campos_contato(registro: dict | None, chave: str) -> dict:
+    r = registro or {}
+    c1, c2 = st.columns(2)
+    telefone = c1.text_input("Telefone", r.get("telefone") or "", key=f"{chave}_tel")
+    email = c2.text_input("E-mail", r.get("email") or "", key=f"{chave}_email")
+    c3, c4 = st.columns([3, 1])
+    cidade = c3.text_input("Cidade", r.get("cidade") or "", key=f"{chave}_cidade")
+    uf_atual = r.get("uf") or ""
+    uf = c4.selectbox("UF", UFS_LISTA, index=UFS_LISTA.index(uf_atual) if uf_atual in UFS_LISTA else 0,
+                      key=f"{chave}_uf")
+    return {"telefone": telefone, "email": email, "cidade": cidade, "uf": uf}
