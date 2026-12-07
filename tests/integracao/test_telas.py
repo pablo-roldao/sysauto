@@ -20,11 +20,13 @@ PAGINAS = [
     "pages/cadastros/marcas_modelos.py",
     "pages/estoque/veiculos.py",
     "pages/estoque/acessorios.py",
-    "pages/em_construcao.py",
     "pages/admin/usuarios.py",
     "pages/compras/compras.py",
     "pages/financeiro/contas_financeiras.py",
     "pages/financeiro/contas_pagar.py",
+    "pages/financeiro/contas_receber.py",
+    "pages/preparacao/preparacao.py",
+    "pages/vendas/vendas.py",
 ]
 
 
@@ -205,3 +207,122 @@ def test_fluxo_de_compra_de_acessorios_pela_tela():
     assert estoque.saldo_acessorio(tapete)["saldo"] == 10
     tabela = abrir("pages/estoque/acessorios.py").dataframe[0].value
     assert list(tabela["Saldo"]) == ["10"] and list(tabela["Custo médio"]) == ["R$ 12,50"]
+
+
+def _carro_disponivel():
+    """Compra aprovada + liberação: um Fiat Argo ABC1D23 disponível, custo 40.000."""
+    from services import compras, preparacao
+
+    id_ = _compra_aprovada()
+    veiculo = compras.detalhe(id_)["compra"]["veiculo_id"]
+    preparacao.liberar_para_venda(veiculo, USUARIO)
+    return veiculo
+
+
+def test_tela_preparacao_lista_custos():
+    _compra_aprovada()
+    at = abrir("pages/preparacao/preparacao.py")
+    tabela = at.dataframe[0].value
+    assert list(tabela["Placa"]) == ["ABC1D23"]
+    assert list(tabela["Custo total"]) == ["R$ 40.000,00"]
+    assert list(tabela["Serviços abertos"]) == [0]
+
+
+def test_orcamento_pelo_formulario_reserva_o_veiculo():
+    from services import vendas
+
+    veiculo = _carro_disponivel()
+    cliente = pessoas.criar("clientes", {"tipo_pessoa": "PF", "nome": "Maria Cliente",
+                                         "documento": "111.444.777-35"}, USUARIO)
+    vendedor = pessoas.criar("vendedores", {"nome": "Carlos Vendas", "cpf": "390.533.447-05"}, USUARIO)
+
+    at = abrir("pages/vendas/vendas.py")
+    at.button(key="vd_novo").click().run()
+    at.selectbox(key="vdf_cliente").select(cliente)
+    at.selectbox(key="vdf_vendedor").select(vendedor)
+    at.multiselect(key="vdf_veiculos").select(veiculo).run()
+    assert at.number_input(key=f"vdf_preco_{veiculo}").value == 50000.0  # preço anunciado sugerido
+    at.session_state["vdf_pagamentos"] = {"edited_rows": {}, "deleted_rows": [], "added_rows": [
+        {"forma": "PIX", "valor": 50000.0, "conta": "Caixa"}]}
+    at.button(key="vdf_salvar").click().run()
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+
+    [venda] = vendas.listar()
+    assert venda["situacao"] == "orcamento" and venda["total"] == 50000
+    assert veiculos.obter(veiculo)["status"] == "reservado"
+    tabela = at.dataframe[0].value
+    assert list(tabela["Situação"]) == ["Orçamento"]
+
+
+def test_contas_a_receber_lista_titulos_da_venda():
+    from datetime import date, timedelta
+
+    from services import vendas
+
+    veiculo = _carro_disponivel()
+    cliente = pessoas.criar("clientes", {"tipo_pessoa": "PF", "nome": "Maria Cliente",
+                                         "documento": "111.444.777-35"}, USUARIO)
+    vendedor = pessoas.criar("vendedores", {"nome": "Carlos Vendas", "cpf": "390.533.447-05"}, USUARIO)
+    id_ = vendas.salvar_orcamento(None, {
+        "cliente_id": cliente, "vendedor_id": vendedor, "validade_dias": 7,
+        "itens": [{"veiculo_id": veiculo, "preco_unitario": "50000"}],
+        "pagamentos": [{"forma": "parcelado", "valor": "50000", "parcelas": 2,
+                        "primeiro_vencimento": date.today() + timedelta(days=30)}]}, USUARIO)
+    vendas.aprovar(id_, USUARIO)
+
+    at = abrir("pages/financeiro/contas_receber.py")
+    tabela = at.dataframe[0].value
+    assert list(tabela["Devedor"]) == ["Maria Cliente", "Maria Cliente"]
+    assert list(tabela["Valor"]) == ["R$ 25.000,00", "R$ 25.000,00"]
+
+
+def selecionar_linha(at: AppTest, chave: str, linha: int = 0) -> AppTest:
+    """Seleção de linha de st.dataframe (no navegador é um clique)."""
+    at.session_state[chave] = {"selection": {"rows": [linha], "columns": [], "cells": []}}
+    return at.run()
+
+
+def test_servico_pela_tela_bloqueia_liberacao():
+    from services import preparacao
+
+    _compra_aprovada()
+    at = selecionar_linha(abrir("pages/preparacao/preparacao.py"), "prep_tabela")
+    assert not at.button(key="prep_liberar").disabled
+    at.button(key="prep_novo_servico").click().run()
+    at.text_input(key="srv_descricao").input("Alinhamento")
+    at.number_input(key="srv_valor").set_value(120.0)
+    at.button(key="srv_salvar").click().run()
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+
+    [veiculo] = preparacao.veiculos()
+    assert veiculo["servicos_abertos"] == 1
+    at = selecionar_linha(abrir("pages/preparacao/preparacao.py"), "prep_tabela")
+    assert at.button(key="prep_liberar").disabled  # RN-13
+
+
+def test_aprovar_venda_pela_tela_e_recibo():
+    from services import financeiro, vendas
+
+    veiculo = _carro_disponivel()
+    cliente = pessoas.criar("clientes", {"tipo_pessoa": "PF", "nome": "Maria Cliente",
+                                         "documento": "111.444.777-35"}, USUARIO)
+    vendedor = pessoas.criar("vendedores", {"nome": "Carlos Vendas", "cpf": "390.533.447-05"}, USUARIO)
+    caixa = financeiro.listar_contas()[0]["id"]
+    id_ = vendas.salvar_orcamento(None, {
+        "cliente_id": cliente, "vendedor_id": vendedor, "validade_dias": 7,
+        "itens": [{"veiculo_id": veiculo, "preco_unitario": "50000"}],
+        "pagamentos": [{"forma": "pix", "valor": "50000", "conta_financeira_id": caixa}]}, USUARIO)
+
+    at = selecionar_linha(abrir("pages/vendas/vendas.py"), "vd_tabela")
+    at.button(key="vd_aprovar").click().run()
+    assert at.table or at.dataframe  # margem por veículo no diálogo
+    at.button(key="vda_conf_aprovar").click().run()
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+    assert vendas.detalhe(id_)["venda"]["status"] == "aprovada"
+
+    at = selecionar_linha(abrir("pages/vendas/vendas.py"), "vd_tabela")
+    assert at.get("download_button"), "recibo disponível para venda aprovada"
+    assert at.button(key="vd_cancelar").disabled is False

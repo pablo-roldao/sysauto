@@ -1,6 +1,6 @@
 # SysAuto: Modelo de dados (MER)
 
-Gerado a partir de `db/migrations/` (001 a 004). As regras de negócio citadas (RN-xx) estão em `docs/regras-negocio.md`.
+Gerado a partir de `db/migrations/` (001 a 005). As regras de negócio citadas (RN-xx) estão em `docs/regras-negocio.md`.
 
 ## Convenções
 - **Chave primária:** toda tabela tem `id bigint GENERATED ALWAYS AS IDENTITY`.
@@ -149,7 +149,7 @@ erDiagram
         int quantidade "> 0; veículo = 1"
         numeric custo_unitario ">= 0"
         numeric custo_total "gerado"
-        text origem "compra_veiculo|compra_acessorio|ajuste"
+        text origem "compra_veiculo|compra_acessorio|ajuste|preparacao|venda|troca"
         bigint documento_id "id do documento de origem"
         bigint estorno_de FK "único"
         date data_operacao
@@ -159,7 +159,7 @@ erDiagram
         bigint conta_financeira_id FK
         text tipo "entrada|saida"
         numeric valor "> 0"
-        text origem "compra"
+        text origem "compra|venda"
         bigint documento_id
         bigint estorno_de FK "único"
         date data_operacao
@@ -169,7 +169,89 @@ erDiagram
         bigint fornecedor_id FK "nulo para credor de débito"
         text favorecido
         text descricao
-        text origem "compra_veiculo|debito_veiculo|compra_acessorio"
+        text origem "compra_veiculo|debito_veiculo|compra_acessorio|servico_preparacao|devolucao_venda"
+        bigint documento_id
+        smallint parcela
+        smallint total_parcelas
+        numeric valor "> 0"
+        date vencimento
+        date data_operacao
+        timestamptz estornada_em
+    }
+    servicos_preparacao {
+        bigint id PK
+        bigint veiculo_id FK "em_preparacao ao criar"
+        text categoria "mecanica|funilaria|estetica|eletrica|documentacao"
+        text descricao
+        numeric valor ">= 0"
+        bigint fornecedor_id FK "nulo = equipe própria"
+        text status "a_fazer|em_andamento|concluido|cancelado"
+        date vencimento "da conta a pagar"
+        date data_operacao
+    }
+    servico_status_historico {
+        bigint id PK
+        bigint servico_id FK
+        text status_anterior
+        text status_novo
+        text motivo
+        date data_operacao
+    }
+    pecas_veiculo {
+        bigint id PK
+        bigint veiculo_id FK
+        bigint acessorio_id FK
+        int quantidade "> 0"
+        date data_operacao
+    }
+    vendas {
+        bigint id PK
+        bigint cliente_id FK
+        bigint vendedor_id FK
+        text status "orcamento|aprovada|recusada|cancelada"
+        date data_operacao "data do orçamento"
+        smallint validade_dias "1 a 60"
+        date valido_ate "gerado"
+        date data_venda "na aprovação"
+        text observacoes
+    }
+    venda_status_historico {
+        bigint id PK
+        bigint venda_id FK
+        text status_anterior
+        text status_novo
+        text motivo
+        date data_operacao
+    }
+    venda_itens {
+        bigint id PK
+        bigint venda_id FK
+        bigint veiculo_id FK "um dos dois"
+        bigint acessorio_id FK "um dos dois"
+        int quantidade "veículo = 1"
+        numeric preco_unitario "> 0"
+    }
+    venda_pagamentos {
+        bigint id PK
+        bigint venda_id FK
+        text forma "dinheiro|pix|transferencia|cartao|financiamento|parcelado|troca"
+        numeric valor "> 0"
+        boolean sinal "pago no orçamento"
+        bigint conta_financeira_id FK "à vista e sinal"
+        smallint parcelas "cartão 1-12, parcelado 1-60"
+        date primeiro_vencimento
+        bigint fornecedor_id FK "financeira"
+        numeric percentual_retorno "0 a 100"
+        bigint veiculo_id FK "usado da troca"
+        date data_operacao "só do sinal"
+    }
+    contas_receber {
+        bigint id PK
+        bigint cliente_id FK "parcelado próprio"
+        bigint fornecedor_id FK "financeira"
+        text devedor
+        text descricao
+        text origem "venda_cartao|venda_financiamento|retorno_financiamento|venda_parcelado"
         bigint documento_id
         smallint parcela
         smallint total_parcelas
@@ -196,23 +278,59 @@ erDiagram
     contas_financeiras ||--o{ movimentacoes_financeiras : "movimenta"
     movimentacoes_financeiras |o--o| movimentacoes_financeiras : "estorna"
     fornecedores |o--o{ contas_pagar : "recebe"
+    veiculos ||--o{ servicos_preparacao : "recebe"
+    fornecedores |o--o{ servicos_preparacao : "presta"
+    servicos_preparacao ||--o{ servico_status_historico : "registra"
+    veiculos ||--o{ pecas_veiculo : "recebe"
+    acessorios ||--o{ pecas_veiculo : "é aplicado em"
+    clientes ||--o{ vendas : "compra"
+    vendedores ||--o{ vendas : "atende"
+    vendas ||--o{ venda_status_historico : "registra"
+    vendas ||--o{ venda_itens : "contém"
+    veiculos ||--o{ venda_itens : "é vendido em"
+    acessorios ||--o{ venda_itens : "é vendido em"
+    vendas ||--o{ venda_pagamentos : "é paga por"
+    contas_financeiras |o--o{ venda_pagamentos : "recebe à vista"
+    fornecedores |o--o{ venda_pagamentos : "financia"
+    veiculos |o--o{ venda_pagamentos : "entra na troca"
+    clientes |o--o{ contas_receber : "deve"
+    fornecedores |o--o{ contas_receber : "deve"
 ```
 
-`documento_id` liga uma movimentação ou um título ao documento que o gerou, junto com `origem`. Por exemplo, `origem='compra_veiculo'` e `documento_id = compras.id`. É uma referência polimórfica, então não há FK. Vendas e Preparação vão usar o mesmo par.
+`documento_id` liga uma movimentação ou um título ao documento que o gerou, junto com `origem`. É uma referência polimórfica, então não há FK.
+
+| origem | documento_id aponta para |
+|---|---|
+| `compra_veiculo`, `compra_acessorio`, `debito_veiculo`, `compra` (caixa) | `compras.id` |
+| `preparacao` (estoque) | `pecas_veiculo.id` |
+| `servico_preparacao` (conta a pagar) | `servicos_preparacao.id` |
+| `venda`, `troca`, `devolucao_venda`, `venda_*`, `retorno_financiamento` | `vendas.id` |
+| `ajuste` | nulo |
 
 ## Views (derivados, `security_invoker`)
 
 | View | O que calcula |
 |---|---|
 | `vw_compras` | Compra com fornecedor, veículo (marca, modelo, placa) ou resumo dos itens. Também `valor_bruto` (valor do veículo ou soma dos itens), `descontos` (débitos descontados) e `total_pagamentos`. Valor líquido = bruto − descontos. |
-| `vw_estoque_veiculos` | Por veículo: `saldo` (0 ou 1), `custo_acumulado` = entradas − saídas a custo, ou seja, a aquisição líquida de estornos, e `data_entrada` (última entrada não estornada). Preparação vai somar serviços e peças aqui (RN-14). |
+| `vw_estoque_veiculos` | Por veículo, o **custo total (RN-14)**:
+- `saldo` (0 ou 1);
+- `custo_aquisicao` = Σ com sinal das movimentações de `compra_veiculo` e `troca` (líquida de estornos);
+- `custo_servicos` = Σ dos serviços `concluido`;
+- `custo_pecas` = Σ das saídas de `preparacao` do veículo, menos devoluções;
+- `custo_acumulado` = aquisição + serviços + peças;
+- `data_entrada`.
+
+A saída de venda fica fora da conta, para o custo continuar visível depois da venda (margem). |
 | `vw_saldo_acessorios` | Por acessório: `saldo` = Σ entradas − Σ saídas, `valor_estoque` = Σ custos de entrada − Σ custos de saída, `custo_medio` = valor_estoque ÷ saldo (custo médio móvel) e `abaixo_minimo`. |
 | `vw_contas_pagar` | Título com `valor_pago` (0 até existirem baixas), `saldo` e status derivado: `estornada`, `quitada`, `vencida` (vencimento passado com saldo) ou `aberta`. |
 | `vw_saldo_contas_financeiras` | Conta com `saldo` = Σ entradas − Σ saídas. |
+| `vw_contas_receber` | Espelho de `vw_contas_pagar`: `valor_recebido` (0 até existirem baixas), `saldo` e status derivado. |
+| `vw_servicos_preparacao` | Serviço com placa, veículo e nome do prestador. |
+| `vw_vendas` | Venda com cliente, vendedor, veículos e acessórios em texto, `total` = Σ quantidade × preço, `total_pagamentos`, `sinal` e `situacao` (`vencido` quando o orçamento passou de `valido_ate`). |
 
 ## Regras garantidas pelo banco
 - **Saldo de estoque:** o trigger `checar_saldo_estoque` trava a linha do item e recusa acessório com saldo negativo ou veículo com saldo fora de {0, 1} (entrada dupla, saída sem entrada).
-- **Imutabilidade:** o trigger `impedir_alteracao` está nos livros-razão e nos históricos.
+- **Imutabilidade:** o trigger `impedir_alteracao` está nos livros-razão, nos históricos (de veículo, compra, serviço e venda) e em `pecas_veiculo`.
 - **Unicidade:**
   - placa e chassi são únicos entre os veículos não vendidos (índices parciais);
   - um veículo não fica em duas compras vivas (`compras_veiculo_vivo_uk`);
@@ -222,4 +340,6 @@ erDiagram
   - forma de pagamento × conta/parcelas;
   - item de estoque (veículo XOR acessório);
   - documento obrigatório fora de ajuste;
+  - forma de pagamento da venda × campos (conta, parcelas, financeira e retorno, veículo da troca), e sinal só à vista;
+  - item de venda (veículo XOR acessório, veículo com quantidade 1);
   - estorno de título com os três campos juntos.

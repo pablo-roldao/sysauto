@@ -32,10 +32,6 @@ if usuario is None:
 sessao = guardar_usuario(usuario)
 
 
-def em_construcao(titulo: str, icone: str, url: str) -> st.Page:
-    return st.Page("pages/em_construcao.py", title=titulo, icon=icone, url_path=url)
-
-
 # seção -> [(chave da matriz em services/permissoes.py, página)]
 MENU = {
     "": [("inicio", st.Page("pages/inicio.py", title="Início", icon=":material/home:", default=True))],
@@ -51,13 +47,16 @@ MENU = {
         ("veiculos", st.Page("pages/estoque/veiculos.py", title="Veículos", icon=":material/directions_car:")),
         ("acessorios", st.Page("pages/estoque/acessorios.py", title="Acessórios e peças", icon=":material/build:")),
     ],
-    "Preparação": [("preparacao", em_construcao("Serviços de preparação", ":material/car_repair:", "preparacao"))],
-    "Vendas": [("vendas", em_construcao("Vendas", ":material/point_of_sale:", "vendas"))],
+    "Preparação": [("preparacao", st.Page("pages/preparacao/preparacao.py", title="Preparação",
+                                          icon=":material/car_repair:"))],
+    "Vendas": [("vendas", st.Page("pages/vendas/vendas.py", title="Vendas", icon=":material/point_of_sale:"))],
     "Financeiro": [
         ("contas_financeiras", st.Page("pages/financeiro/contas_financeiras.py", title="Contas financeiras",
                                        icon=":material/account_balance:")),
         ("contas_pagar", st.Page("pages/financeiro/contas_pagar.py", title="Contas a pagar",
                                  icon=":material/receipt_long:")),
+        ("contas_receber", st.Page("pages/financeiro/contas_receber.py", title="Contas a receber",
+                                   icon=":material/request_quote:")),
     ],
     "Administração": [("usuarios", st.Page("pages/admin/usuarios.py", title="Usuários",
                                            icon=":material/manage_accounts:"))],

@@ -18,7 +18,10 @@ from services.erros import RegraNegocioError
 TIPOS_CONTA = {"caixa": "Caixa", "banco": "Conta bancária"}
 STATUS_TITULO = {"aberta": "Aberta", "vencida": "Vencida", "quitada": "Quitada", "estornada": "Estornada"}
 ORIGENS_PAGAR = {"compra_veiculo": "Compra de veículo", "debito_veiculo": "Débito do veículo",
-                 "compra_acessorio": "Compra de acessórios"}
+                 "compra_acessorio": "Compra de acessórios", "servico_preparacao": "Serviço de preparação",
+                 "devolucao_venda": "Devolução ao cliente"}
+ORIGENS_RECEBER = {"venda_cartao": "Cartão", "venda_financiamento": "Financiamento",
+                   "retorno_financiamento": "Retorno de financiamento", "venda_parcelado": "Parcelado próprio"}
 
 # ---------------------------------------------------------------- regras puras
 
@@ -140,6 +143,33 @@ def _estornar_titulos(conn: psycopg.Connection, documentos: list[tuple[str, int]
     return len(titulos)
 
 
+def _gerar_contas_receber(conn: psycopg.Connection, *, cliente_id: int | None, fornecedor_id: int | None,
+                          devedor: str, descricao: str, origem: str, documento_id: int, valor: Decimal,
+                          parcelas: int, primeiro_vencimento: date, data: date, usuario: str) -> list[int]:
+    ids = []
+    for i, parcela in enumerate(dividir_parcelas(valor, parcelas)):
+        ids.append(repo.inserir_conta_receber(conn, {
+            "cliente_id": cliente_id, "fornecedor_id": fornecedor_id, "devedor": devedor,
+            "descricao": f"{descricao} ({i + 1}/{parcelas})" if parcelas > 1 else descricao,
+            "origem": origem, "documento_id": documento_id, "parcela": i + 1, "total_parcelas": parcelas,
+            "valor": parcela, "vencimento": somar_meses(primeiro_vencimento, i), "data_operacao": data,
+        }, usuario))
+    return ids
+
+
+def _estornar_titulos_receber(conn: psycopg.Connection, documentos: list[tuple[str, int]], motivo: str,
+                              usuario: str) -> list[dict]:
+    """Estorna os títulos a receber em aberto dos documentos. Devolve os que tinham valor
+    recebido (o service decide: devolução ao cliente)."""
+    titulos = [t for t in repo.contas_receber_dos_documentos(conn, documentos) if t["status"] != "estornada"]
+    recebidos = [t for t in titulos if t["valor_recebido"] > 0]
+    if recebidos:
+        raise RegraNegocioError(
+            f"Há {len(recebidos)} conta(s) a receber com valor já recebido: estorne as baixas antes.")
+    repo.estornar_contas_receber(conn, [t["id"] for t in titulos], motivo, usuario)
+    return titulos
+
+
 # ---------------------------------------------------------------- consultas
 
 
@@ -147,3 +177,9 @@ def listar_contas_pagar(busca: str | None = None, status: str | None = None,
                         origem: str | None = None) -> list[dict]:
     with transacao() as conn:
         return repo.listar_contas_pagar(conn, busca, status, origem)
+
+
+def listar_contas_receber(busca: str | None = None, status: str | None = None,
+                          origem: str | None = None) -> list[dict]:
+    with transacao() as conn:
+        return repo.listar_contas_receber(conn, busca, status, origem)

@@ -5,7 +5,7 @@ import psycopg
 from repositories import _base
 
 COLUNAS_LISTA = """v.*, mo.nome AS modelo, ma.nome AS marca, ma.id AS marca_id,
-    e.custo_acumulado, e.data_entrada,
+    e.custo_acumulado, e.data_entrada, e.custo_aquisicao, e.custo_servicos, e.custo_pecas,
     CASE WHEN e.saldo > 0 THEN current_date - e.data_entrada END AS dias_em_estoque"""
 
 

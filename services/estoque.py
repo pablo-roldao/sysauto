@@ -16,7 +16,8 @@ from services._comum import data_operacao, erros_do_banco, exigir_usuario
 from services.erros import RegraNegocioError
 
 ORIGENS = {"compra_veiculo": "Compra de veículo", "compra_acessorio": "Compra de acessórios",
-           "ajuste": "Ajuste de inventário"}
+           "ajuste": "Ajuste de inventário", "preparacao": "Preparação de veículo", "venda": "Venda",
+           "troca": "Troca na venda"}
 
 
 def _entrada(conn: psycopg.Connection, **kwargs) -> int:
@@ -35,6 +36,14 @@ def _saida_acessorio(conn: psycopg.Connection, acessorio_id: int, quantidade: in
     return repo.inserir(conn, tipo="saida", acessorio_id=acessorio_id, quantidade=quantidade,
                         custo_unitario=custo, origem=origem, documento_id=documento_id, descricao=descricao,
                         data_operacao=data, usuario_email=usuario)
+
+
+def _saida_veiculo(conn: psycopg.Connection, veiculo_id: int, custo: Decimal, *, origem: str, documento_id: int,
+                   descricao: str, data: date, usuario: str) -> int:
+    """Saída do veículo (único) pelo custo informado; o banco recusa saída sem entrada."""
+    return repo.inserir(conn, tipo="saida", veiculo_id=veiculo_id, quantidade=1, custo_unitario=custo,
+                        origem=origem, documento_id=documento_id, descricao=descricao, data_operacao=data,
+                        usuario_email=usuario)
 
 
 def _estornar(conn: psycopg.Connection, movimento: dict, motivo: str, data: date, usuario: str) -> int:

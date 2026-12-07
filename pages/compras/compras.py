@@ -2,14 +2,15 @@
 está em services/compras.py."""
 
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 import pandas as pd
 import streamlit as st
 
 from core.auth import usuario_atual
 from pages._formularios import formulario_veiculo
-from pages._ui import executar, formatar_data, formatar_moeda, mostrar_aviso, selecionar_opcao
+from pages._ui import (decimal_ou_zero, executar, formatar_data, formatar_moeda, mostrar_aviso, registros_editor,
+                       selecionar_opcao, tabela_simples)
 from services import compras as svc
 from services import financeiro
 from services.erros import RegraNegocioError
@@ -24,25 +25,6 @@ PREFIXO_FORM = "cpf_"  # chaves dos widgets do formulário (limpas a cada novo f
 def limpar_formulario() -> None:
     for chave in [k for k in st.session_state if str(k).startswith((PREFIXO_FORM, "cv_"))]:
         del st.session_state[chave]
-
-
-def registros(df: pd.DataFrame) -> list[dict]:
-    """Linhas do data_editor como dicts, com vazios (NaN/NaT) como None."""
-    return df.astype(object).where(pd.notna(df), None).to_dict("records")
-
-
-def decimal(valor) -> Decimal:
-    try:
-        return Decimal(str(valor)) if valor not in (None, "") else Decimal("0")
-    except InvalidOperation:
-        return Decimal("0")
-
-
-def tabela(linhas: list[dict], alt: str) -> None:
-    if linhas:
-        st.dataframe(pd.DataFrame(linhas), hide_index=True, alt=alt)
-    else:
-        st.caption("Nada registrado.")
 
 
 # ---------------------------------------------------------------- formulário (rascunho)
@@ -73,7 +55,7 @@ def editor_pagamentos(atuais: list[dict], contas: dict[int, str]) -> list[dict]:
                "Parcelado: informe parcelas e 1º vencimento, vira contas a pagar ao fornecedor.")
     return [{"forma": rotulo_forma.get(l["forma"]), "valor": l["valor"],
              "conta_financeira_id": rotulo_conta.get(l["conta"]), "parcelas": l["parcelas"],
-             "primeiro_vencimento": l["primeiro_vencimento"]} for l in registros(editado)]
+             "primeiro_vencimento": l["primeiro_vencimento"]} for l in registros_editor(editado)]
 
 
 def editor_debitos(atuais: list[dict]) -> list[dict]:
@@ -100,7 +82,7 @@ def editor_debitos(atuais: list[dict]) -> list[dict]:
     )
     st.caption("Descontado: abate do valor pago ao vendedor e vira conta a pagar ao credor. "
                "Não descontado: fica só registrado.")
-    return [{**l, "tipo": rotulo_tipo.get(l["tipo"])} for l in registros(editado)]
+    return [{**l, "tipo": rotulo_tipo.get(l["tipo"])} for l in registros_editor(editado)]
 
 
 def editor_itens(atuais: list[dict], acessorios: dict[int, str]) -> list[dict]:
@@ -121,14 +103,14 @@ def editor_itens(atuais: list[dict], acessorios: dict[int, str]) -> list[dict]:
         },
     )
     return [{"acessorio_id": rotulo.get(l["acessorio"]), "quantidade": l["quantidade"],
-             "custo_unitario": l["custo_unitario"]} for l in registros(editado)]
+             "custo_unitario": l["custo_unitario"]} for l in registros_editor(editado)]
 
 
 def mostrar_resumo(bruto: Decimal, debitos: list[dict], pagamentos: list[dict]) -> None:
     valores = svc.resumo_valores(
         bruto,
-        [{"valor": decimal(d.get("valor")), "descontado": bool(d.get("descontado"))} for d in debitos],
-        [{"valor": decimal(p.get("valor"))} for p in pagamentos],
+        [{"valor": decimal_ou_zero(d.get("valor")), "descontado": bool(d.get("descontado"))} for d in debitos],
+        [{"valor": decimal_ou_zero(p.get("valor"))} for p in pagamentos],
     )
     with st.container(horizontal=True):
         st.metric("Valor bruto", formatar_moeda(valores["bruto"]), border=True)
@@ -188,13 +170,13 @@ def dialogo_formulario(tipo: str, existente: dict | None) -> None:
             value=float(compra["valor_veiculo"]) if compra else 0.0, key=f"{PREFIXO_FORM}valor")
         st.markdown("**Débitos do veículo**")
         dados["debitos"] = editor_debitos(existente["debitos"] if existente else [])
-        bruto = decimal(dados["valor_veiculo"])
+        bruto = decimal_ou_zero(dados["valor_veiculo"])
     else:
         st.markdown("**Itens**")
         acessorios = {a["id"]: f"{a['codigo']} - {a['nome']}" for a in opcoes["acessorios"]}
         dados["itens"] = editor_itens(existente["itens"] if existente else [], acessorios)
         dados["debitos"] = []
-        bruto = sum((decimal(i["quantidade"]) * decimal(i["custo_unitario"]) for i in dados["itens"]
+        bruto = sum((decimal_ou_zero(i["quantidade"]) * decimal_ou_zero(i["custo_unitario"]) for i in dados["itens"]
                      if i["quantidade"] and i["custo_unitario"]), Decimal("0"))
 
     st.markdown("**Pagamento**")
@@ -278,18 +260,18 @@ def painel_detalhe(detalhe: dict) -> None:
         resumo, efeitos, historico = st.tabs(["Resumo", "Efeitos nos outros módulos", "Histórico"])
         with resumo:
             if compra["tipo"] == "acessorios":
-                tabela([{"Item": f"{i['codigo']} - {i['nome']}", "Quantidade": i["quantidade"],
+                tabela_simples([{"Item": f"{i['codigo']} - {i['nome']}", "Quantidade": i["quantidade"],
                          "Custo unitário": formatar_moeda(i["custo_unitario"]),
                          "Total": formatar_moeda(i["quantidade"] * i["custo_unitario"])} for i in detalhe["itens"]],
                        "Itens da compra")
             else:
                 st.markdown("**Débitos**")
-                tabela([{"Tipo": svc.TIPOS_DEBITO[d["tipo"]], "Credor": d["credor"], "Valor": formatar_moeda(d["valor"]),
+                tabela_simples([{"Tipo": svc.TIPOS_DEBITO[d["tipo"]], "Credor": d["credor"], "Valor": formatar_moeda(d["valor"]),
                          "Descontado": "Sim" if d["descontado"] else "Não (informativo)",
                          "Vencimento": formatar_data(d["vencimento"])} for d in detalhe["debitos"]],
                        "Débitos do veículo")
             st.markdown("**Pagamentos**")
-            tabela([{"Forma": svc.FORMAS[p["forma"]], "Valor": formatar_moeda(p["valor"]), "Conta": p["conta"] or "",
+            tabela_simples([{"Forma": svc.FORMAS[p["forma"]], "Valor": formatar_moeda(p["valor"]), "Conta": p["conta"] or "",
                      "Parcelas": p["parcelas"] or "", "1º vencimento": formatar_data(p["primeiro_vencimento"])}
                     for p in detalhe["pagamentos"]], "Pagamentos da compra")
             if compra["observacoes"]:
@@ -299,23 +281,23 @@ def painel_detalhe(detalhe: dict) -> None:
                 st.info("Rascunho e compra recusada não geram efeitos. Eles aparecem aqui depois da aprovação.",
                         icon=":material/info:")
             st.markdown("**Estoque (livro-razão)**")
-            tabela([{"Data": formatar_data(m["data_operacao"]), "Tipo": "Entrada" if m["tipo"] == "entrada" else "Saída",
+            tabela_simples([{"Data": formatar_data(m["data_operacao"]), "Tipo": "Entrada" if m["tipo"] == "entrada" else "Saída",
                      "Item": m["placa"] or f"{m['acessorio_codigo']} - {m['acessorio_nome']}",
                      "Qtd": m["quantidade"], "Custo total": formatar_moeda(m["custo_total"]),
                      "Descrição": m["descricao"]} for m in detalhe["movimentacoes_estoque"]],
                    "Movimentações de estoque geradas pela compra")
             st.markdown("**Caixa e bancos**")
-            tabela([{"Data": formatar_data(m["data_operacao"]), "Conta": m["conta"],
+            tabela_simples([{"Data": formatar_data(m["data_operacao"]), "Conta": m["conta"],
                      "Tipo": "Entrada" if m["tipo"] == "entrada" else "Saída", "Valor": formatar_moeda(m["valor"]),
                      "Descrição": m["descricao"]} for m in detalhe["movimentacoes_financeiras"]],
                    "Movimentações financeiras geradas pela compra")
             st.markdown("**Contas a pagar**")
-            tabela([{"Vencimento": formatar_data(t["vencimento"]), "Favorecido": t["favorecido"],
+            tabela_simples([{"Vencimento": formatar_data(t["vencimento"]), "Favorecido": t["favorecido"],
                      "Descrição": t["descricao"], "Valor": formatar_moeda(t["valor"]),
                      "Status": financeiro.STATUS_TITULO[t["status"]]} for t in detalhe["contas_pagar"]],
                    "Contas a pagar geradas pela compra")
         with historico:
-            tabela([{"Quando": h["created_at"].strftime("%d/%m/%Y %H:%M"), "Data da operação": formatar_data(h["data_operacao"]),
+            tabela_simples([{"Quando": h["created_at"].strftime("%d/%m/%Y %H:%M"), "Data da operação": formatar_data(h["data_operacao"]),
                      "De": svc.STATUS.get(h["status_anterior"], "—"), "Para": svc.STATUS[h["status_novo"]],
                      "Motivo": h["motivo"] or "", "Usuário": h["usuario_email"]} for h in detalhe["historico"]],
                    "Histórico de status da compra")

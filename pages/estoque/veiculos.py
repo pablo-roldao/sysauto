@@ -3,10 +3,16 @@ import streamlit as st
 from core.auth import usuario_atual
 from pages._formularios import formulario_veiculo
 from pages._ui import Crud, formatar_moeda, selecionar_opcao
+from services import vendas
 from services import veiculos as svc
+from services.erros import RegraNegocioError
 from services.permissoes import pode_editar
 
 usuario = usuario_atual().email
+try:  # reservas de orçamentos vencidos voltam a 'disponivel' (não há processo agendado)
+    vendas.liberar_reservas_vencidas(usuario)
+except RegraNegocioError as erro:
+    st.error(str(erro))
 somente_leitura = not pode_editar(usuario_atual().perfil, "veiculos")
 FILTRO_STATUS = {"": "Todos os status", **svc.STATUS}
 

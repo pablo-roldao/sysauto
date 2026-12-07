@@ -116,3 +116,41 @@ def listar_contas_pagar(conn: psycopg.Connection, busca: str | None, status: str
             ORDER BY vencimento, id""",
         {"status": status, "origem": origem, "busca": (busca or "").strip() or None},
     ).fetchall()
+
+
+# ---------------------------------------------------------------- contas a receber
+
+
+def inserir_conta_receber(conn: psycopg.Connection, dados: dict, usuario_email: str) -> int:
+    return _base.inserir(conn, "contas_receber", dados, usuario_email)
+
+
+def contas_receber_dos_documentos(conn: psycopg.Connection, documentos: list[tuple[str, int]]) -> list[dict]:
+    if not documentos:
+        return []
+    return conn.execute(
+        """SELECT * FROM vw_contas_receber
+            WHERE (origem, documento_id) IN (SELECT * FROM unnest(%s::text[], %s::bigint[]))
+            ORDER BY vencimento, id""",
+        ([o for o, _ in documentos], [d for _, d in documentos]),
+    ).fetchall()
+
+
+def estornar_contas_receber(conn: psycopg.Connection, ids: list[int], motivo: str, usuario_email: str) -> None:
+    conn.execute(
+        """UPDATE contas_receber SET estornada_em = now(), estornada_por = %s, motivo_estorno = %s
+            WHERE id = ANY(%s) AND estornada_em IS NULL""",
+        (usuario_email, motivo, ids),
+    )
+
+
+def listar_contas_receber(conn: psycopg.Connection, busca: str | None, status: str | None,
+                          origem: str | None) -> list[dict]:
+    return conn.execute(
+        """SELECT * FROM vw_contas_receber
+            WHERE (%(status)s::text IS NULL OR status = %(status)s)
+              AND (%(origem)s::text IS NULL OR origem = %(origem)s)
+              AND (%(busca)s::text IS NULL OR concat_ws(' ', devedor, descricao) ILIKE '%%' || %(busca)s || '%%')
+            ORDER BY vencimento, id""",
+        {"status": status, "origem": origem, "busca": (busca or "").strip() or None},
+    ).fetchall()

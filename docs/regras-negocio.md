@@ -48,9 +48,16 @@ Este documento guarda as decisões de negócio que definem o modelo de dados e o
 
   Só pode ser criado para um veículo `em_preparacao`.
 - **RN-10 Status do serviço.** `a_fazer → em_andamento → concluido`, ou `cancelado` antes de concluir. As categorias não têm ordem obrigatória.
+  - Só conclui o que está em andamento.
+  - Enquanto não é concluído, o serviço pode ser editado (descrição, valor, prestador). Depois de concluído, fica congelado.
+  - Toda mudança grava uma linha em `servico_status_historico`.
+  - O cancelamento exige motivo. Serviço cancelado não entra no custo.
+  - O prestador tem que ser um fornecedor ativo do tipo oficina, estética ou despachante.
 - **RN-11 Conclusão gera conta a pagar.** Concluir um serviço com prestador e valor maior que zero gera uma conta a pagar ao prestador, na mesma transação.
 - **RN-12 Peças e acessórios na preparação.** Usar um item do estoque num veículo gera uma movimentação de saída ("preparação do veículo X"). O custo do item (custo médio) entra no custo do veículo. A quantidade disponível nunca fica negativa.
-- **RN-13 Liberação para venda.** O veículo passa de `em_preparacao` para `disponivel` somente quando não há serviço `a_fazer` ou `em_andamento`.
+  - Cada uso vira um registro imutável em `pecas_veiculo`, o documento da saída no livro-razão.
+  - Devolver a peça (com motivo) estorna a saída: o item volta ao estoque e sai do custo do veículo.
+- **RN-13 Liberação para venda.** O veículo passa de `em_preparacao` para `disponivel` somente quando não há serviço `a_fazer` ou `em_andamento`. Um veículo `disponivel` pode voltar para `em_preparacao` (com motivo) para receber um reparo de última hora.
 - **RN-14 Custo total do veículo** = custo de aquisição + serviços de preparação concluídos + peças e acessórios usados. É calculado numa view, nunca gravado no veículo. A margem da venda é calculada sobre esse custo total.
 
 ## Estoque
@@ -70,6 +77,10 @@ Este documento guarda as decisões de negócio que definem o modelo de dados e o
 - **RN-17 Status da venda.** `orcamento → aprovada | recusada`. Uma venda aprovada só pode ir para `cancelada` (RN-24).
 - **RN-18 Itens da venda.** Uma venda pode ter veículos e acessórios. Só entra veículo `disponivel`, ou `reservado` pelo próprio orçamento.
 - **RN-19 Orçamento e reserva.** Um orçamento com validade (em dias) reserva os veículos dele. Orçamento vencido libera os veículos e não pode mais ser aprovado. Pode receber sinal como pagamento antecipado (dinheiro, PIX ou transferência).
+  - **Validade:** entre 1 e 60 dias. A venda é aprovada com data entre a do orçamento e o fim da validade.
+  - **Vencimento:** não há processo agendado. A liberação roda ao abrir as telas de Vendas e Veículos e no início das operações de venda, com o histórico datado no dia seguinte ao vencimento.
+  - **Orçamento vencido** não é editado nem aprovado, só recusado. Um orçamento retroativo que já nasce vencido (carga histórica) reserva e libera o veículo na mesma transação.
+  - **Sinal:** entra no caixa na hora e conta no total da aprovação. Se o orçamento for recusado, vira conta a pagar de devolução ao cliente.
 - **RN-20 Formas de pagamento.** Uma venda pode misturar formas, e a soma tem que fechar com o total para ser aprovada:
   - **dinheiro, PIX, transferência:** entram direto numa conta financeira;
   - **cartão:** conta a receber da operadora;
@@ -77,6 +88,8 @@ Este documento guarda as decisões de negócio que definem o modelo de dados e o
   - **parcelado próprio:** N contas a receber mensais do cliente;
   - **troca:** veículo do cliente recebido como pagamento (RN-21).
 - **RN-21 Troca.** O veículo recebido entra com status `em_preparacao`, com custo de aquisição igual ao valor de troca, e uma movimentação de entrada. Se o valor de troca passar do total da venda, a diferença vira conta a pagar ao cliente (devolução).
+  - Os pagamentos só podem passar do total até o valor da troca. Sem troca, a soma tem que ser exata.
+  - O usado vem de uma ficha `cadastrado` ou é criado no próprio orçamento, e só pode ser a troca de uma venda viva por vez.
 - **RN-22 Vendedor.** Os vendedores têm cadastro próprio (`vendedores`, com CPF único). A venda referencia o vendedor responsável; `usuario_email` continua sendo só a auditoria de quem registrou. Não há comissão.
 - **RN-23 Efeitos da aprovação**, numa única transação:
   - os veículos vão para `vendido`;
@@ -92,6 +105,10 @@ Este documento guarda as decisões de negócio que definem o modelo de dados e o
   - os veículos de troca que ainda não foram vendidos são estornados.
 
   Se um veículo de troca já foi vendido, o cancelamento é bloqueado.
+  - Também bloqueia se o usado da troca está reservado ou já tem serviço não cancelado ou peça aplicada: o custo de preparação não teria para onde voltar.
+  - O valor já recebido é o que entrou no caixa: o sinal e as formas à vista. As contas a receber estornadas não entram nessa conta.
+  - Do mesmo modo, a compra de um veículo que já tem serviço ou peça não pode ser cancelada (RN-05a).
+- **RN-34 Venda abaixo do custo.** Se o preço de um veículo na venda for menor que o custo total dele (RN-14), só um usuário com perfil admin aprova. O service relê o perfil no banco, e a tela de aprovação mostra a margem por veículo.
 
 ## Financeiro
 
@@ -124,7 +141,7 @@ Este documento guarda as decisões de negócio que definem o modelo de dados e o
   | Compras | E | – | E | – |
   | Preparação | E | – | – | E |
   | Vendas | E | E | – | – |
-  | Financeiro (contas, baixas, despesas) | E | – | E | – |
+  | Financeiro (contas, contas a pagar e a receber, baixas, despesas) | E | – | E | – |
   | Usuários | E | – | – | – |
 
   O financeiro vê fornecedores e consulta o estoque porque a compra depende do vendedor particular e do veículo.

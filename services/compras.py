@@ -17,9 +17,12 @@ from repositories import compras as repo
 from repositories import estoque as repo_estoque
 from repositories import financeiro as repo_financeiro
 from repositories import veiculos as repo_veiculos
-from services import estoque, financeiro, veiculos
+from services import estoque, financeiro, preparacao, veiculos
 from services import validacoes as v
 from services._comum import data_operacao, erros_do_banco, exigir_usuario
+from services._comum import data_opcional as _data
+from services._comum import inteiro as _inteiro
+from services._comum import linha_vazia as _vazia
 from services.erros import RegraNegocioError
 
 TIPOS = {"veiculo": "Veículo", "acessorios": "Acessórios"}
@@ -33,31 +36,6 @@ ORIGEM_PAGAR = {"veiculo": "compra_veiculo", "acessorios": "compra_acessorio"}
 
 
 # ---------------------------------------------------------------- validação das linhas
-
-
-def _vazia(linha: dict) -> bool:
-    return all(valor in (None, "") for valor in linha.values())
-
-
-def _inteiro(valor, campo: str, minimo: int = 1) -> int:
-    try:
-        numero = int(valor)
-    except (TypeError, ValueError):
-        raise RegraNegocioError(f"{campo} deve ser um número inteiro.") from None
-    if numero < minimo:
-        raise RegraNegocioError(f"{campo} deve ser pelo menos {minimo}.")
-    return numero
-
-
-def _data(valor, campo: str) -> date | None:
-    if valor in (None, ""):
-        return None
-    if isinstance(valor, date):
-        return valor
-    try:
-        return date.fromisoformat(str(valor)[:10])
-    except ValueError:
-        raise RegraNegocioError(f"{campo} inválida.") from None
 
 
 def validar_pagamentos(linhas: list[dict]) -> list[dict]:
@@ -322,6 +300,9 @@ def cancelar(id_: int, motivo: str, usuario_email: str, data: date | str | None 
                 raise RegraNegocioError(
                     f"O veículo já saiu da preparação (status: {veiculos.STATUS[veiculo['status']]}): "
                     "a compra não pode mais ser cancelada.")
+            if preparacao._tem_preparacao(conn, compra["veiculo_id"]):
+                raise RegraNegocioError("O veículo já tem serviços ou peças de preparação: cancele os serviços "
+                                        "em aberto e devolva as peças antes de cancelar a compra.")
 
         financeiro._estornar_titulos(conn, [(ORIGEM_PAGAR[compra["tipo"]], id_), ("debito_veiculo", id_)],
                                      texto, usuario)

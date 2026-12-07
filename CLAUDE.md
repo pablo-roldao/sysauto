@@ -7,7 +7,7 @@ Trabalho prático da disciplina **Sistemas de Informação e suas Tecnologias** 
 - Critérios do enunciado que guiam o projeto: nenhum módulo isolado; operações de um módulo impactam outros; histórico com timestamps; nada sobrescrito; volume de dados suficiente para análise temporal.
 
 ## Empresa
-Corretora de veículos seminovos. **As regras detalhadas estão em `docs/regras-negocio.md` (RN-01 a RN-33). Leia antes de mexer em services ou no modelo de dados.**
+Corretora de veículos seminovos. **As regras detalhadas estão em `docs/regras-negocio.md` (RN-01 a RN-34). Leia antes de mexer em services ou no modelo de dados.**
 - **Compras:** adquire veículos de particulares, à vista ou parcelado. Débitos do veículo (gravame, IPVA, multa) podem ser descontados do vendedor e viram contas a pagar.
 - **Operacional (preparação):** serviços de mecânica, funilaria, estética, elétrica e documentação, feitos por fornecedor (gera conta a pagar ao concluir) ou equipe própria. Peças do estoque podem ser usadas no veículo. O veículo só fica `disponivel` sem serviço em aberto.
 - **Vendas:** orçamento com validade (reserva o veículo) → aprovação. Vende veículos e acessórios, com pagamento misto: dinheiro, PIX, transferência, cartão, financiamento bancário (com retorno), parcelado próprio e troca. A troca é forma de pagamento e dá entrada do usado no estoque.
@@ -94,4 +94,5 @@ Conexão: **Session pooler do Supabase, porta 5432**, usuário `postgres.<projec
 - [x] Migration 002: RLS em todas as tabelas (aplicada no Supabase).
 - [x] Tela de usuários (admin) e menu por perfil (RN-29, RN-30).
 - [x] Compras (migrations 003 e 004): compra de veículo e de acessórios com rascunho, aprovação e cancelamento por estorno; livro-razão de estoque; contas financeiras; contas a pagar; telas de Compras, Contas financeiras e Contas a pagar; estoque com custo, dias, saldo, custo médio e ajuste de inventário. MER em `docs/mer.md`.
-- [ ] Preparação → Vendas → Financeiro (baixas, fluxo de caixa).
+- [x] Preparação e Vendas (migration 005): serviços e peças no custo do veículo, liberação para venda; orçamento com reserva e sinal, pagamento misto (à vista, cartão, financiamento com retorno, parcelado, troca), aprovação e cancelamento por estorno, recibo HTML; contas a receber; RN-34 (abaixo do custo só admin).
+- [ ] Financeiro: baixas, aporte/transferência, despesas gerais, fluxo de caixa.

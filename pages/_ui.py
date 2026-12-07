@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import pandas as pd
@@ -220,3 +220,25 @@ def campos_contato(registro: dict | None, chave: str) -> dict:
     uf = c4.selectbox("UF", UFS_LISTA, index=UFS_LISTA.index(uf_atual) if uf_atual in UFS_LISTA else 0,
                       key=f"{chave}_uf")
     return {"telefone": telefone, "email": email, "cidade": cidade, "uf": uf}
+
+
+# ---------------------------------------------------------------- tabelas e editores
+
+
+def registros_editor(df: pd.DataFrame) -> list[dict]:
+    """Linhas do data_editor como dicts, com vazios (NaN/NaT) como None."""
+    return df.astype(object).where(pd.notna(df), None).to_dict("records")
+
+
+def decimal_ou_zero(valor) -> Decimal:
+    try:
+        return Decimal(str(valor)) if valor not in (None, "") else Decimal("0")
+    except InvalidOperation:
+        return Decimal("0")
+
+
+def tabela_simples(linhas: list[dict], alt: str) -> None:
+    if linhas:
+        st.dataframe(pd.DataFrame(linhas), hide_index=True, alt=alt)
+    else:
+        st.caption("Nada registrado.")

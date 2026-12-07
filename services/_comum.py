@@ -24,6 +24,8 @@ MENSAGENS_UNICIDADE = {
     "contas_financeiras_nome_uk": "Já existe uma conta financeira com este nome.",
     "compras_veiculo_vivo_uk": "Este veículo já está em outra compra em rascunho ou aprovada.",
     "compra_itens_acessorio_uk": "O mesmo acessório aparece mais de uma vez nos itens.",
+    "venda_itens_veiculo_uk": "O mesmo veículo aparece mais de uma vez na venda.",
+    "venda_itens_acessorio_uk": "O mesmo acessório aparece mais de uma vez na venda.",
 }
 
 # restrições cuja mensagem do banco já é escrita para o usuário (triggers)
@@ -73,3 +75,31 @@ def data_operacao(valor: date | str | None, minima: date | None = None) -> date:
     if minima and dia < minima:
         raise RegraNegocioError(f"A data da operação não pode ser anterior a {minima:%d/%m/%Y}.")
     return dia
+
+
+# ---------------------------------------------------------------- linhas de formulário (data_editor)
+
+
+def linha_vazia(linha: dict) -> bool:
+    return all(valor in (None, "") for valor in linha.values())
+
+
+def inteiro(valor, campo: str, minimo: int = 1) -> int:
+    try:
+        numero = int(valor)
+    except (TypeError, ValueError):
+        raise RegraNegocioError(f"{campo} deve ser um número inteiro.") from None
+    if numero < minimo:
+        raise RegraNegocioError(f"{campo} deve ser pelo menos {minimo}.")
+    return numero
+
+
+def data_opcional(valor, campo: str) -> date | None:
+    if valor in (None, ""):
+        return None
+    if isinstance(valor, date):
+        return valor
+    try:
+        return date.fromisoformat(str(valor)[:10])
+    except ValueError:
+        raise RegraNegocioError(f"{campo} inválida.") from None
