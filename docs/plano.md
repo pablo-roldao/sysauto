@@ -2,7 +2,7 @@
 
 Nov 16, 2026 · @Pablo Roldão
 
-> **Atualizado em 07/12:** o dia 1 está concluído. As regras de negócio detalhadas estão em `docs/regras-negocio.md` (RN-01 a RN-33). Quando este plano e as RN divergirem, **valem as RN**.
+> **Atualizado em 07/12:** o dia 1 e os prompts 3 (usuários, perfis, RLS) e 4 (Compras) estão concluídos. Próximo: prompt 5 (Preparação e Vendas). As regras de negócio detalhadas estão em `docs/regras-negocio.md` (RN-01 a RN-33). Quando este plano e as RN divergirem, **valem as RN**.
 
 ## Resumo da atividade
 
@@ -107,19 +107,20 @@ Princípios que valem nota em "Banco de dados" e "Financeiro":
 ### Pontos de atenção
 
 1. **A 1ª VA está apertada.** O dia 1 foi entregue; restam 07 e 08/12. Dá para entregar um fluxo completo cortando o que não pontua (lista de corte no cronograma). Se a apresentação for na manhã de 08/12, antecipe a documentação para a noite de 07/12.
-2. **Conexão Supabase: resolvido.** Session pooler, porta 5432, usuário `postgres.<project-ref>`, `sslmode=require`. Já configurado e com a migration 001 aplicada.
-3. **Login Google.** O código está pronto: `st.login()`, só entra e-mail ativo em `usuarios`, primeiro admin vem de `[app] admin_emails`. Falta criar o OAuth Client no Google Cloud Console (passo 2 do `docs/setup.md`) e preencher `client_id`/`client_secret`.
+2. **Conexão Supabase: resolvido.** Session pooler, porta 5432, usuário `postgres.<project-ref>`, `sslmode=require`. Já configurado, com as migrations 001 e 002 aplicadas.
+3. **Login Google: resolvido localmente.** OAuth Client criado e `[auth]` preenchido; o primeiro admin já entrou. Para a URL pública, confira a URI `https://<app>.streamlit.app/oauth2callback` no OAuth Client e o `redirect_uri` nos Secrets do Cloud (`docs/setup.md`, passos 2 e 5).
 4. **Dados para a 2ª VA.** Carga histórica pelos próprios services, com `data_operacao` retroativa (RN-33). Mesmo assim, **pergunte ao professor** se essa carga é aceita, e comece a usar o sistema de verdade logo após a 1ª VA.
 5. **Você apresenta o código.** Revise o que o agente gerou e peça explicações do que não entender. Use o Gemini como segundo revisor dos diffs grandes.
 6. **Segredos fora do Git.** `.streamlit/secrets.toml` sempre no `.gitignore`; no Streamlit Cloud os segredos vão no painel do app.
-7. **Deploy no Streamlit Cloud.** O botão Deploy só habilita quando todos os campos são válidos:
+7. **Deploy no Streamlit Cloud** (diagnóstico completo em `docs/setup.md`, passo 5.3). O botão Deploy só habilita quando todos os campos são válidos:
    - acesso ao repositório privado concedido (Settings → Linked accounts → GitHub);
    - App URL única (ex.: `sysauto-ufape`);
    - main file `app.py`;
    - Secrets em TOML válido;
    - Python 3.12 em Advanced settings.
 8. **Trocar a senha do banco.** Ela passou pelo chat. Troque antes de colar os Secrets no Cloud.
-9. **RLS no Supabase.** As tabelas estão abertas à API pública do Supabase. Uma migration que liga o RLS sem políticas fecha essa API; o app, que conecta como `postgres`, continua funcionando.
+9. **RLS no Supabase: resolvido.** A migration 002 ligou o RLS em todas as tabelas, e a API pública do Supabase não lê nem grava nada. **Toda tabela nova precisa ligar o RLS na própria migration** (`tests/integracao/test_rls.py` falha se esquecer).
+10. **Liberar o professor em dois lugares:** usuário de teste no OAuth Client e cadastro em Administração → Usuários (`docs/setup.md`, passo 6).
 
 ## Cronograma
 
@@ -130,7 +131,7 @@ A 1ª VA foi comprimida em três dias seguidos, de 06/12 até a entrega (08/12),
 | Dia | Data | Meta | Pronto quando | Prompt |
 | --- | --- | --- | --- | --- |
 | Dia 1 ✅ | dom 06/12 | Contexto, regras de negócio, esqueleto, conexão, cadastros | **Feito:** `CLAUDE.md`, `docs/regras-negocio.md`, `docs/setup.md`, migration 001 no Supabase, 6 CRUDs, 78 testes, repositório no GitHub | 0, 1, 2 |
-| Dia 2 (\~4h) | seg 07/12 (hoje) | 1) deploy + OAuth + tela de usuários; 2) Compras → Estoque → Financeiro; 3) Preparação; 4) Vendas | Na URL pública, a compra aprovada põe o veículo `em_preparacao` e gera conta a pagar; o serviço concluído soma custo e gera conta a pagar; a venda aprovada baixa o estoque e gera contas a receber | 3, 4, 5 |
+| Dia 2 (\~4h) | seg 07/12 (hoje) | 1) ✅ OAuth + tela de usuários + perfis + RLS (deploy: seguir `docs/setup.md`, passo 5); 2) ✅ Compras → Estoque → Contas a pagar (migrations 003 e 004 no Supabase, 154 testes); 3) Preparação; 4) Vendas | Na URL pública, a compra aprovada põe o veículo `em_preparacao` e gera conta a pagar; o serviço concluído soma custo e gera conta a pagar; a venda aprovada baixa o estoque e gera contas a receber | 3, 4, 5 |
 | Dia 3 (\~3h) | ter 08/12 (antes da entrega) | Financeiro (baixas e fluxo de caixa), documentação técnica, README, teste do fluxo na URL, ZIP de entrega | ZIP sem segredos anexado no Classroom e app no ar | 6, 7, 7b |
 
 **Modelagem incremental.** Em vez de um `001_schema.sql` único, cada módulo traz sua migration (`002_...`, `003_...`) e atualiza `docs/mer.md`. A 001 já aplicada nunca é editada.
@@ -204,18 +205,41 @@ O que foi entregue:
 - validações em `services/validacoes.py`;
 - testes de validação, de integração e das telas.
 
-### 3 — Usuários, perfis e deploy (dia 2, 07/12)
+### 3 — Usuários, perfis e deploy ✅ feito (07/12)
 
-```
-O login Google com st.login() já está implementado (core/auth.py, app.py, RN-29). Falta:
-- Tela de Usuários (só perfil admin): listar, cadastrar e-mail e nome, escolher perfil (admin, vendedor, financeiro, preparacao — RN-30), editar e inativar. Um admin não pode inativar a si mesmo nem deixar o sistema sem admin ativo.
-- Restringir a navegação por perfil conforme a tabela da RN-30 (todos veem o Início).
-- Migration 002_rls.sql ligando RLS sem políticas em todas as tabelas, para fechar a API pública do Supabase (o app conecta como postgres e não é afetado). Explique o efeito antes de aplicar.
-- Testes dos services de usuários e das regras de perfil.
-Depois revise o docs/setup.md e me dê o checklist do que falta para o app funcionar na URL pública (OAuth Client com as duas URIs de retorno, Secrets no Streamlit Cloud, usuário de teste no OAuth).
-```
+O que foi entregue:
+- **Tela Administração → Usuários** (só admin): cadastrar, editar, inativar e reativar. O admin não inativa nem altera o próprio perfil ou e-mail, e o sistema nunca fica sem admin ativo (RN-29).
+- **Menu por perfil:** montado pela matriz de `services/permissoes.py` (RN-30); o estoque fica só para consulta para vendedor, financeiro e preparação.
+- **Migration `002_rls.sql`:** aplicada no Supabase.
+- **Testes:** 110 no total.
+- **`docs/setup.md` revisado:** diagnóstico do botão Deploy e liberação de usuários.
 
-### 4 — Compras, Estoque e Contas a pagar (dia 2, 07/12)
+### 4 — Compras, Estoque e Contas a pagar ✅ feito (07/12)
+
+O que foi entregue:
+- migrations 003 e 004;
+- `services/compras.py`, `services/estoque.py` e `services/financeiro.py`;
+- telas de Compras, Contas financeiras e Contas a pagar;
+- estoque com custo, saldo e custo médio derivados;
+- MER em `docs/mer.md`;
+- 154 testes.
+
+O que fica de base para os próximos prompts:
+- **Funções internas para reaproveitar** (recebem `conn`, rodam na transação de quem chama):
+  - `estoque._entrada`, `estoque._saida_acessorio` (a saída usa o custo médio), `estoque._estornar_documento`;
+  - `financeiro._lancar`, `financeiro._gerar_contas_pagar` (parcelas e vencimentos), `financeiro._estornar_titulos`;
+  - `veiculos._criar` e `repositories.veiculos.mudar_status`, que já grava o histórico.
+- **O que cada módulo novo amplia, sempre em migration nova:**
+  - o CHECK de `origem` de `movimentacoes_estoque`, `movimentacoes_financeiras` e `contas_pagar`;
+  - a view `vw_estoque_veiculos` (custo acumulado).
+- **Pendências deixadas para o Financeiro:**
+  - baixa de títulos: `vw_contas_pagar.valor_pago` hoje é sempre 0;
+  - o teste de "cancelar compra com título pago é bloqueado";
+  - aporte ou saldo inicial de conta: sem isso, o Caixa fica negativo depois da primeira compra à vista.
+- **Lição:** a 003 foi aplicada no Supabase antes do ajuste final, e a correção virou a 004. Migration só vai para o Supabase depois que a suíte passar, e nunca é editada depois de aplicada.
+
+Prompt original:
+
 
 ```
 Implemente o módulo de Compras integrado, seguindo as RN-04 a 08, RN-15, RN-16 e RN-25/26 do docs/regras-negocio.md. Entre em modo de plano antes de codar e me mostre as tabelas novas.
@@ -245,19 +269,20 @@ Vendas:
 - Venda abaixo do custo total exige perfil admin: registre como RN-34 no docs/regras-negocio.md.
 - Cancelar venda aprovada gera estornos (RN-24); bloqueie se o veículo da troca já foi vendido.
 - Recibo da venda para download.
-Mesmas regras do CLAUDE.md (transação única, estorno, usuario_email, data_operacao). Escreva os testes dos services.
+Mesmas regras do CLAUDE.md (transação única, estorno, usuario_email, data_operacao). Reaproveite as funções internas de estoque, financeiro e veiculos criadas no prompt 4, e amplie os CHECKs de origem e a vw_estoque_veiculos numa migration nova (nunca edite a 003/004). Contas a receber nasce aqui, espelhando contas_pagar. Escreva os testes dos services.
 ```
 
 ### 6 — Financeiro (dia 3, 08/12)
 
 ```
 Implemente o Financeiro, que consolida o que os outros módulos geram (RN-25 a 28):
-- Contas financeiras (caixa e bancos) com saldo calculado pelas movimentações.
+- Contas financeiras e saldo já existem (prompt 4). Falta: aporte/saldo inicial e transferência entre contas, lançados como movimentação.
 - Contas a pagar e a receber com filtros (status, vencimento, origem) e status derivado (aberta, vencida, quitada). Baixa total ou parcial, com data_operacao e conta financeira; cada baixa gera uma movimentação. Sem juros e multa.
 - Títulos vencidos destacados.
 - Fluxo de caixa realizado (movimentações) e previsto (títulos em aberto), por dia e por mês, com saldo acumulado.
 - Despesas gerais com categoria (aluguel, salários, impostos, marketing, energia/água/internet, outras).
 - Correção só por estorno que referencia o lançamento original.
+- Substitua o valor_pago = 0 da vw_contas_pagar pela soma das baixas, e teste que cancelar uma compra com título pago é bloqueado.
 Confirme que nenhum título de compra, preparação ou venda é criado fora dos services. Escreva um teste de ponta a ponta: compra de veículo + preparação com serviço e peça + venda com troca e financiamento + baixas, conferindo estoque, custo do veículo, contas a pagar/receber e saldos.
 ```
 

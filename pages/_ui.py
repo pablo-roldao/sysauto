@@ -46,6 +46,10 @@ def formatar_moeda(valor: Decimal | float | None) -> str:
     return "R$ " + texto.replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+def formatar_data(valor) -> str:
+    return valor.strftime("%d/%m/%Y") if valor else ""
+
+
 def executar(acao: Callable[[], Any], sucesso: str | None = None) -> bool:
     """Roda uma ação de service mostrando o erro de regra de negócio na tela."""
     try:
@@ -77,6 +81,8 @@ class Crud:
     filtros_extras: Callable[[], None] | None = None
     somente_leitura: bool = False  # perfil só consulta (RN-30): esconde os botões de alteração
     rotulo_excluir: str = "Excluir"  # "Inativar" onde não há exclusão física
+    detalhe: Callable[[dict], None] | None = None  # painel abaixo da tabela para a linha selecionada
+    alt: str | None = None  # nome acessível da tabela
 
     def _dialogo_form(self, registro: dict | None) -> None:
         titulo = f"Editar {self.nome_singular}" if registro else f"Novo {self.nome_singular}"
@@ -136,6 +142,7 @@ class Crud:
             selection_mode="single-row",
             key=f"{self.chave}_tabela",
             column_config=self.config_colunas,
+            alt=self.alt or f"Lista de {self.titulo.lower()}",
         )
         selecionadas = evento.selection.rows
         return registros[selecionadas[0]] if selecionadas else None
@@ -156,8 +163,10 @@ class Crud:
             return
 
         if self.somente_leitura:
-            self._tabela(registros)
+            selecionado = self._tabela(registros)
             st.caption(f"{len(registros)} registro(s). Seu perfil tem acesso só de consulta a esta tela.")
+            if self.detalhe and selecionado:
+                self.detalhe(selecionado)
             return
 
         b1, b2, b3, b4, _ = st.columns([1, 1, 1, 1, 4])
@@ -174,6 +183,9 @@ class Crud:
         reativar = b4.button("Reativar", icon=":material/restore:", key=f"{self.chave}_reativar",
                              disabled=selecionado is None or selecionado.get("ativo", True),
                              width="stretch")
+
+        if self.detalhe and selecionado:
+            self.detalhe(selecionado)
 
         if novo:
             self._dialogo_form(None)

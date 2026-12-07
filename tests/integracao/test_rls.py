@@ -22,3 +22,13 @@ def test_papel_sem_bypass_nao_le_nada(conn):
     finally:
         conn.execute("REVOKE ALL ON marcas FROM anon_teste")
         conn.execute("DROP ROLE anon_teste")
+
+
+def test_views_respeitam_rls_de_quem_consulta(conn):
+    """View sem security_invoker roda como o dono e reabriria a API pública do Supabase."""
+    sem_invoker = [r["relname"] for r in conn.execute(
+        """SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relkind = 'v'
+              AND NOT coalesce('security_invoker=true' = ANY(c.reloptions), false)
+            ORDER BY 1""")]
+    assert sem_invoker == [], f"Views sem security_invoker: {sem_invoker}"

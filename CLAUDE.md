@@ -11,7 +11,7 @@ Corretora de veículos seminovos. **As regras detalhadas estão em `docs/regras-
 - **Compras:** adquire veículos de particulares, à vista ou parcelado. Débitos do veículo (gravame, IPVA, multa) podem ser descontados do vendedor e viram contas a pagar.
 - **Operacional (preparação):** serviços de mecânica, funilaria, estética, elétrica e documentação, feitos por fornecedor (gera conta a pagar ao concluir) ou equipe própria. Peças do estoque podem ser usadas no veículo. O veículo só fica `disponivel` sem serviço em aberto.
 - **Vendas:** orçamento com validade (reserva o veículo) → aprovação. Vende veículos e acessórios, com pagamento misto: dinheiro, PIX, transferência, cartão, financiamento bancário (com retorno), parcelado próprio e troca. A troca é forma de pagamento e dá entrada do usado no estoque.
-- **Estoque:** veículos (item único por placa/chassi; `em_preparacao → disponivel → reservado → vendido`) e acessórios/peças (quantidade e custo médio).
+- **Estoque:** veículos (item único por placa/chassi; `cadastrado → em_preparacao → disponivel → reservado → vendido`) e acessórios/peças (quantidade e custo médio). Livro-razão único em `movimentacoes_estoque`.
 - **Financeiro:** contas financeiras (caixa/banco), contas a pagar (compras, débitos, serviços, devoluções, despesas gerais), contas a receber (vendas, parcelas, financeira) e fluxo de caixa.
 - **Custo do veículo** = aquisição + serviços concluídos + peças usadas, calculado em view. É a base da margem por veículo.
 - **Fora do escopo:** consignação, comissão, juros/multa, garantia, conferência de caixa.
@@ -78,6 +78,11 @@ Conexão: **Session pooler do Supabase, porta 5432**, usuário `postgres.<projec
 - Página: `usuario_atual().email` vai como `usuario_email` para o service; nunca importar `repositories` nem `core.db`.
 - Página nova: entra no `MENU` do `app.py` com uma chave, e a chave entra na matriz de `services/permissoes.py`. Tela só de consulta para o perfil: `Crud(somente_leitura=not pode_editar(perfil, chave))`.
 - Tabela nova: a migration que a cria também faz `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` (fecha a API pública do Supabase; `tests/integracao/test_rls.py` confere).
+- View nova: sempre `WITH (security_invoker = true)`, senão ela contorna o RLS (teste em `test_rls.py`).
+- Saldo, custo e status de título nunca são gravados: vêm de views sobre o livro-razão. Livros-razão e históricos são imutáveis (trigger `impedir_alteracao`); correção por estorno (`estorno_de`). Movimentação e título apontam a origem por `origem` + `documento_id`.
+- Operação que atravessa módulos: o service público abre a transação e chama as funções internas dos outros services (prefixo `_`, recebem `conn`), por exemplo `estoque._entrada` e `financeiro._lancar`.
+- Toda operação aceita `data_operacao` (padrão hoje, nunca no futuro: `services._comum.data_operacao`).
+- Migration já aplicada no Supabase nunca é editada: correção vai em uma nova (ex.: 004 ajusta a 003).
 
 ## Status
 - [x] Esqueleto: `app.py` com login Google e navegação por módulo, conexão (`core/db.py`), migrations (`core/migrate.py`).
@@ -88,4 +93,5 @@ Conexão: **Session pooler do Supabase, porta 5432**, usuário `postgres.<projec
 - [ ] Publicar no Streamlit Cloud e liberar o professor (`docs/setup.md`, passo 5).
 - [x] Migration 002: RLS em todas as tabelas (aplicada no Supabase).
 - [x] Tela de usuários (admin) e menu por perfil (RN-29, RN-30).
-- [ ] Compras → Preparação → Estoque (movimentações) → Vendas → Financeiro.
+- [x] Compras (migrations 003 e 004): compra de veículo e de acessórios com rascunho, aprovação e cancelamento por estorno; livro-razão de estoque; contas financeiras; contas a pagar; telas de Compras, Contas financeiras e Contas a pagar; estoque com custo, dias, saldo, custo médio e ajuste de inventário. MER em `docs/mer.md`.
+- [ ] Preparação → Vendas → Financeiro (baixas, fluxo de caixa).

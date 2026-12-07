@@ -46,14 +46,19 @@ MENU = {
         ("marcas_modelos", st.Page("pages/cadastros/marcas_modelos.py", title="Marcas e modelos",
                                    icon=":material/sell:")),
     ],
-    "Compras": [("compras", em_construcao("Compras de veículos", ":material/shopping_cart:", "compras"))],
+    "Compras": [("compras", st.Page("pages/compras/compras.py", title="Compras", icon=":material/shopping_cart:"))],
     "Estoque": [
         ("veiculos", st.Page("pages/estoque/veiculos.py", title="Veículos", icon=":material/directions_car:")),
         ("acessorios", st.Page("pages/estoque/acessorios.py", title="Acessórios e peças", icon=":material/build:")),
     ],
     "Preparação": [("preparacao", em_construcao("Serviços de preparação", ":material/car_repair:", "preparacao"))],
     "Vendas": [("vendas", em_construcao("Vendas", ":material/point_of_sale:", "vendas"))],
-    "Financeiro": [("financeiro", em_construcao("Financeiro", ":material/account_balance:", "financeiro"))],
+    "Financeiro": [
+        ("contas_financeiras", st.Page("pages/financeiro/contas_financeiras.py", title="Contas financeiras",
+                                       icon=":material/account_balance:")),
+        ("contas_pagar", st.Page("pages/financeiro/contas_pagar.py", title="Contas a pagar",
+                                 icon=":material/receipt_long:")),
+    ],
     "Administração": [("usuarios", st.Page("pages/admin/usuarios.py", title="Usuários",
                                            icon=":material/manage_accounts:"))],
 }

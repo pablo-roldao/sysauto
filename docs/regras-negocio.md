@@ -17,11 +17,19 @@ Este documento guarda as decisões de negócio que definem o modelo de dados e o
 ## Compras (entrada de veículos)
 
 - **RN-04 Compra de particular.** A compra tem status `rascunho → aprovada | recusada | cancelada`. Só a aprovação gera efeitos.
+  - O rascunho pode ser editado. Depois de aprovada, a compra só muda de status, e toda mudança gera uma linha em `compra_status_historico`.
+  - O veículo vem de uma ficha `cadastrado` ou é criado no próprio formulário da compra. Compra de veículo exige fornecedor `vendedor_particular`; compra de acessórios exige fornecedor `acessorios`.
 - **RN-05 Pagamento da compra.** A compra pode ser:
   - **à vista** (dinheiro, PIX ou transferência): sai dinheiro de uma conta financeira;
   - **parcelada**: N contas a pagar mensais ao vendedor.
 
-  A soma das formas de pagamento tem que fechar com o valor líquido (RN-06).
+  A soma das formas de pagamento tem que fechar com o valor líquido (RN-06). O parcelado divide o valor em parcelas iguais, com a sobra de centavos na última, e vencimento mensal limitado ao fim do mês.
+- **RN-05a Cancelamento da compra.** Só a compra aprovada é cancelada, e sempre com motivo. Nada é apagado. Na mesma transação:
+  - a entrada de estoque é estornada, e o veículo volta a `cadastrado`;
+  - a saída de caixa é estornada (o dinheiro volta para a conta);
+  - as contas a pagar são estornadas.
+
+  É bloqueado se o veículo já saiu de `em_preparacao`, se algum título tiver valor pago, ou se o estorno deixaria um acessório com saldo negativo (itens já consumidos).
 - **RN-06 Débitos do veículo.** Débitos informados na compra (gravame, IPVA, multa) podem ser:
   - **descontados**: abatem o valor pago ao vendedor e viram conta a pagar ao credor (banco, órgão de trânsito);
   - **informativos**: só ficam registrados.
@@ -53,7 +61,9 @@ Este documento guarda as decisões de negócio que definem o modelo de dados e o
   - O status nunca é editado à mão: só muda pelas operações. Toda mudança, inclusive a criação, gera um registro em `veiculo_status_historico`.
   - Validações: placa no padrão antigo (ABC1234) ou Mercosul (ABC1D23); chassi com 17 caracteres, sem I, O ou Q; ano de fabricação entre 1950 e o ano atual + 1; ano do modelo igual ao de fabricação ou o seguinte; preço anunciado > 0.
   - Só a ficha `cadastrado` pode ser excluída; a partir de `em_preparacao` o veículo é inativado. Veículo vendido não pode ser editado.
-- **RN-16 Acessórios e peças.** Itens com código único, preço de venda > 0, estoque mínimo >= 0, quantidade e custo médio. Entram por compra de fornecedor (gera conta a pagar ou saída de caixa) e saem por venda ou uso na preparação. O saldo de cada item é a soma das suas movimentações.
+- **RN-16 Acessórios e peças.** Itens com código único, preço de venda > 0, estoque mínimo >= 0, quantidade e custo médio. Entram por compra de fornecedor (gera conta a pagar ou saída de caixa) e saem por venda ou uso na preparação. O ajuste de inventário registra perda, avaria ou sobra, com motivo.
+  - Saldo = soma das movimentações. Custo médio = valor em estoque ÷ saldo (custo médio móvel). Nenhum dos dois é gravado: os dois vêm de views.
+  - O banco recusa saldo negativo, com um trigger que trava a linha do item. As saídas usam o custo médio do momento.
 
 ## Vendas
 

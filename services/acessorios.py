@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from core.db import transacao
 from repositories import cadastros as repo
+from repositories import estoque as repo_estoque
 from services import validacoes as v
 from services._comum import erros_do_banco, exigir_usuario
 
@@ -20,9 +21,10 @@ def validar(dados: dict) -> dict:
     }
 
 
-def listar(busca: str | None = None, incluir_inativos: bool = False) -> list[dict]:
+def listar(busca: str | None = None, incluir_inativos: bool = False, abaixo_minimo: bool = False) -> list[dict]:
+    """Acessórios com saldo, custo médio e valor em estoque (derivados do livro-razão)."""
     with transacao() as conn:
-        return repo.listar(conn, TABELA, busca, incluir_inativos)
+        return repo_estoque.listar_acessorios(conn, busca, incluir_inativos, abaixo_minimo)
 
 
 def criar(dados: dict, usuario_email: str) -> int:

@@ -63,15 +63,21 @@ def _exigir_modelo_ativo(conn, modelo_id: int) -> None:
         raise RegraNegocioError("Selecione um modelo ativo.")
 
 
+def _criar(conn, dados: dict, usuario: str, motivo: str = "Cadastro do veículo") -> int:
+    """Cria a ficha 'cadastrado' + histórico na transação recebida (usado também pela compra)."""
+    limpos = validar(dados)
+    _exigir_modelo_ativo(conn, limpos["modelo_id"])
+    id_ = repo.inserir(conn, {**limpos, "status": "cadastrado"}, usuario)
+    repo.registrar_status(conn, id_, None, "cadastrado", motivo, usuario)
+    return id_
+
+
 def criar(dados: dict, usuario_email: str) -> int:
     """Cria a ficha com status 'cadastrado' e a primeira linha do histórico, numa transação."""
     usuario = exigir_usuario(usuario_email)
-    limpos = validar(dados)
+    validar(dados)  # erros de validação antes de abrir a transação
     with erros_do_banco(), transacao() as conn:
-        _exigir_modelo_ativo(conn, limpos["modelo_id"])
-        id_ = repo.inserir(conn, {**limpos, "status": "cadastrado"}, usuario)
-        repo.registrar_status(conn, id_, None, "cadastrado", "Cadastro do veículo", usuario)
-        return id_
+        return _criar(conn, dados, usuario)
 
 
 def editar(id_: int, dados: dict, usuario_email: str) -> None:

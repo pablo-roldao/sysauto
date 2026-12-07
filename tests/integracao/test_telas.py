@@ -22,6 +22,9 @@ PAGINAS = [
     "pages/estoque/acessorios.py",
     "pages/em_construcao.py",
     "pages/admin/usuarios.py",
+    "pages/compras/compras.py",
+    "pages/financeiro/contas_financeiras.py",
+    "pages/financeiro/contas_pagar.py",
 ]
 
 
@@ -119,3 +122,86 @@ def test_tela_usuarios_inativa_em_vez_de_excluir():
     assert list(at.dataframe[0].value["E-mail"]) == [USUARIO]
     rotulos = {b.label for b in at.button}
     assert "Inativar" in rotulos and "Excluir" not in rotulos
+
+
+def _compra_aprovada():
+    from services import compras, financeiro
+
+    marca = marcas_modelos.criar_marca("Fiat", USUARIO)
+    modelo = marcas_modelos.criar_modelo(marca, "Argo", USUARIO)
+    vendedor = pessoas.criar("fornecedores", {"tipo": "vendedor_particular", "tipo_pessoa": "PF",
+                                              "nome": "João Vendedor", "documento": "529.982.247-25"}, USUARIO)
+    caixa = financeiro.criar_conta({"nome": "Caixa", "tipo": "caixa"}, USUARIO)
+    id_ = compras.salvar_rascunho(None, {
+        "tipo": "veiculo", "fornecedor_id": vendedor, "valor_veiculo": "40000",
+        "veiculo_novo": {"modelo_id": modelo, "placa": "ABC1D23", "chassi": "9BWZZZ377VT004251",
+                         "ano_fabricacao": 2020, "ano_modelo": 2020, "preco_venda": "50000"},
+        "pagamentos": [{"forma": "pix", "valor": "39000", "conta_financeira_id": caixa}],
+        "debitos": [{"tipo": "ipva", "credor": "DETRAN-PE", "valor": "1000", "descontado": True}],
+    }, USUARIO)
+    compras.aprovar(id_, USUARIO)
+    return id_
+
+
+def test_telas_refletem_a_compra_aprovada():
+    _compra_aprovada()
+    at = abrir("pages/compras/compras.py")
+    tabela = at.dataframe[0].value
+    assert list(tabela["Status"]) == ["Aprovada"]
+    assert list(tabela["Líquido"]) == ["R$ 39.000,00"]
+
+    tabela = abrir("pages/estoque/veiculos.py").dataframe[0].value
+    assert list(tabela["Status"]) == ["Em preparação"]
+    assert list(tabela["Custo acumulado"]) == ["R$ 40.000,00"]
+    assert list(tabela["Dias em estoque"]) == [0]
+
+    tabela = abrir("pages/financeiro/contas_financeiras.py").dataframe[0].value
+    assert list(tabela["Saldo"]) == ["R$ -39.000,00"]
+
+    at = abrir("pages/financeiro/contas_pagar.py")
+    assert list(at.dataframe[0].value["Favorecido"]) == ["DETRAN-PE"]
+
+
+@pytest.mark.parametrize("botao", ["cp_nova_veiculo", "cp_nova_acessorios"])
+def test_nova_compra_abre_formulario(botao):
+    at = abrir("pages/compras/compras.py")
+    at.button(key=botao).click().run()
+    assert not at.exception, at.exception
+    assert at.button(key="cpf_salvar")
+
+
+def test_acessorio_abaixo_do_minimo_tem_alerta():
+    from services import acessorios
+
+    acessorios.criar({"codigo": "TAP-01", "nome": "Tapete", "preco_venda": "150", "estoque_minimo": 2}, USUARIO)
+    tabela = abrir("pages/estoque/acessorios.py").dataframe[0].value
+    assert list(tabela["Saldo"]) == ["⚠ 0"]
+
+
+def test_fluxo_de_compra_de_acessorios_pela_tela():
+    """Nova compra → itens e pagamento no data_editor → salvar rascunho → aprovar → estoque e caixa."""
+    from services import acessorios, compras, estoque, financeiro
+
+    tapete = acessorios.criar({"codigo": "TAP-01", "nome": "Tapete", "preco_venda": "150"}, USUARIO)
+    loja = pessoas.criar("fornecedores", {"tipo": "acessorios", "tipo_pessoa": "PJ", "nome": "Auto Peças",
+                                          "documento": "11.222.333/0001-81"}, USUARIO)
+    financeiro.criar_conta({"nome": "Caixa", "tipo": "caixa"}, USUARIO)
+
+    at = abrir("pages/compras/compras.py")
+    at.button(key="cp_nova_acessorios").click().run()
+    at.selectbox(key="cpf_fornecedor").select(loja)
+    at.session_state["cpf_itens"] = {"edited_rows": {}, "deleted_rows": [], "added_rows": [
+        {"acessorio": "TAP-01 - Tapete", "quantidade": 10, "custo_unitario": 12.5}]}
+    at.session_state["cpf_pagamentos"] = {"edited_rows": {}, "deleted_rows": [], "added_rows": [
+        {"forma": "PIX", "valor": 125.0, "conta": "Caixa"}]}
+    at.button(key="cpf_salvar").click().run()
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+
+    [compra] = compras.listar()
+    assert compra["status"] == "rascunho" and compra["valor_bruto"] == 125
+
+    compras.aprovar(compra["id"], USUARIO)  # a aprovação pela tela depende de selecionar a linha (só no navegador)
+    assert estoque.saldo_acessorio(tapete)["saldo"] == 10
+    tabela = abrir("pages/estoque/acessorios.py").dataframe[0].value
+    assert list(tabela["Saldo"]) == ["10"] and list(tabela["Custo médio"]) == ["R$ 12,50"]
