@@ -2,7 +2,7 @@
 
 **Disciplina:** Sistemas de Informação e suas Tecnologias (UFAPE, BCC, 2026.2), Prof. Assuero Ximenes.
 **Sistema:** SysAuto, ERP simplificado de uma corretora de veículos seminovos.
-**App publicado:** [CONFERIR: URL do Streamlit Community Cloud após o deploy]
+**App publicado:** https://sysauto-odolvmx3bp9lckqmysehuc.streamlit.app/
 
 Este documento descreve o sistema como ele está no código. Os detalhes completos ficam em três documentos de apoio, citados ao longo do texto:
 - [`docs/regras-negocio.md`](regras-negocio.md): cada regra de negócio por extenso;
