@@ -53,6 +53,7 @@ Ficaram fora do escopo, como evolução possível: consignação, comissão de v
 ### 1.4 Tecnologias e rastreabilidade
 
 - A stack é a obrigatória: Python 3.12, Streamlit, PostgreSQL no Supabase, login Google com `st.login()` e publicação no Streamlit Community Cloud.
+- Um workflow do GitHub Actions (`.github/workflows/manter-banco-ativo.yml`) consulta o banco todo dia, para que o Supabase gratuito não pause o projeto por inatividade.
 - Toda operação grava duas informações de auditoria (RN-31): quem fez (`usuario_email`, o e-mail do usuário logado) e quando gravou (`created_at`).
 - Toda transação grava também a data de negócio (`data_operacao`, RN-32), separada do momento da gravação. É essa data que o BI usa.
 

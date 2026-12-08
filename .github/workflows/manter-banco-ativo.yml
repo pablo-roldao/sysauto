@@ -1,0 +1,44 @@
+# Acessa o banco todo dia para que o Supabase (plano gratuito) não pause o projeto
+# por inatividade. A connection string fica no segredo DATABASE_URL do repositório
+# (Settings → Secrets and variables → Actions). Passo a passo em docs/setup.md, seção 7.
+name: Manter banco ativo
+
+on:
+  schedule:
+    - cron: "0 9 * * *"   # todo dia, 9h UTC (6h em Brasília)
+  workflow_dispatch:       # execução manual pela aba Actions
+
+permissions:
+  contents: read
+  actions: write           # para reativar o próprio workflow (último passo)
+
+concurrency:
+  group: manter-banco-ativo
+  cancel-in-progress: false
+
+jobs:
+  acessar-banco:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - name: Instalar o driver do PostgreSQL
+        run: pip install "$(grep '^psycopg\[' requirements.txt)"
+
+      - name: Consultar o banco
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m core.manter_ativo
+
+      # O GitHub desliga workflows agendados após 60 dias sem commits no repositório.
+      # Reativar a cada execução zera esse prazo, e a rotina segue sem intervenção.
+      - name: Manter o agendamento ligado
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/manter-banco-ativo.yml/enable"

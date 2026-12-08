@@ -74,3 +74,16 @@ O RLS (migration 002) fecha as tabelas para a API pública do Supabase (chave `a
 O acesso precisa ser liberado em **dois** lugares:
 1. **Google:** o e-mail na lista de **Usuários de teste** do OAuth (passo 2.2), enquanto o app estiver em modo "Teste".
 2. **App:** como admin, em **Administração → Usuários → Novo**, cadastre o e-mail Google, o nome e o perfil (admin, vendedor, financeiro ou preparação; ver RN-30 em `docs/regras-negocio.md`).
+
+## 7. Manter o banco ativo (GitHub Actions)
+No plano gratuito, o Supabase pausa o projeto depois de alguns dias sem atividade. O workflow `.github/workflows/manter-banco-ativo.yml` evita isso:
+- **Quando roda:** todo dia às 9h UTC (6h em Brasília), sem intervenção manual. Também dá para disparar à mão.
+- **O que faz:** roda `python -m core.manter_ativo`, que conecta no banco e faz consultas de leitura em tabelas do ERP (`usuarios`, `veiculos`, `vendas`, `movimentacoes_financeiras`). Não grava nada.
+- **Agendamento sempre ligado:** o GitHub desliga workflows agendados depois de 60 dias sem commits no repositório. O último passo do workflow reativa o próprio agendamento a cada execução, e assim esse prazo nunca vence.
+
+Configuração, uma vez só:
+1. No GitHub, em **Settings → Secrets and variables → Actions → New repository secret**, crie o segredo `DATABASE_URL` com a mesma connection string do Session pooler usada no `secrets.toml` (porta 5432, `?sslmode=require`). Pelo terminal, `gh secret set DATABASE_URL` pede o valor sem mostrá-lo.
+2. Teste: aba **Actions → Manter banco ativo → Run workflow**. A execução deve ficar verde, e o passo "Consultar o banco" deve mostrar uma linha `Banco ativo em ...` com as contagens.
+3. O histórico das execuções fica na mesma aba. Se uma execução falhar, o GitHub avisa por e-mail. O log mostra só o tipo do erro, nunca a URL ou a senha.
+
+Para rodar a mesma verificação localmente: `python -m core.manter_ativo` (usa o `secrets.toml`, ou `DATABASE_URL` se estiver definida).

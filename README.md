@@ -72,6 +72,10 @@ streamlit run app.py              # http://localhost:8501
 2. Em **Administração → Usuários → Novo**, cadastre os demais usuários com e-mail Google, nome e perfil. O perfil define as telas que cada um vê e edita (RN-30).
 3. Enquanto o OAuth Client estiver em modo "Teste" no Google, cada e-mail também precisa estar na lista de usuários de teste da tela de consentimento ([`docs/setup.md`](docs/setup.md), seção 6).
 
+### Banco sempre ativo
+
+O Supabase gratuito pausa projetos sem atividade. O workflow [`.github/workflows/manter-banco-ativo.yml`](.github/workflows/manter-banco-ativo.yml) roda todo dia no GitHub Actions e faz consultas de leitura no banco (`python -m core.manter_ativo`), sem intervenção manual. Ele precisa do segredo `DATABASE_URL` no repositório ([`docs/setup.md`](docs/setup.md), seção 7).
+
 ## Testes
 
 ```bash
@@ -95,6 +99,7 @@ tests/services/     testes das regras puras
 tests/integracao/   testes com PostgreSQL temporário e testes das telas
 docs/               enunciado, documentação técnica, MER, regras de negócio, setup
 .streamlit/         config.toml e o modelo secrets.toml.example
+.github/workflows/  rotina diária que mantém o banco do Supabase ativo
 ```
 
 A dependência entre camadas é sempre `pages → services → repositories → core`.
