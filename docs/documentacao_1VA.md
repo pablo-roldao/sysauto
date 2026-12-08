@@ -462,7 +462,7 @@ A dependência é sempre `pages → services → repositories → core`, nunca n
 O enunciado (seção 5) pede organização clara, separação mínima entre dados, regras e interface, módulos integrados e código que permita evolução. As escolhas atendem a cada ponto:
 
 - Os services não importam Streamlit. Por isso as regras são testadas sem interface e valem do mesmo jeito para quem usa a tela ou para o script de carga histórica.
-- Só o service abre a transação, e os repositories recebem a conexão. Assim uma operação que passa por três módulos é atômica (regra 3 do `CLAUDE.md`).
+- Só o service abre a transação, e os repositories recebem a conexão. Assim uma operação que passa por três módulos é atômica.
 - O SQL fica todo nos repositories e nas migrations. A tela não sabe que tabela existe.
 - O menu e as telas consultam a mesma matriz de acesso (`services/permissoes.py`).
 - O PostgreSQL impõe o que não pode quebrar (saldo, imutabilidade, unicidade), então nem um bug na tela consegue gravar dados inconsistentes.

@@ -1,7 +1,7 @@
 """Regras de arquitetura conferidas no código-fonte:
 - títulos e movimentações financeiras só nascem pelos services (SQL só no repository do
   financeiro, e as funções de inserção só chamadas por services/financeiro.py);
-- páginas nunca acessam o banco direto (regra 4 do CLAUDE.md)."""
+- páginas nunca acessam o banco direto (separação de camadas)."""
 
 import re
 from pathlib import Path
