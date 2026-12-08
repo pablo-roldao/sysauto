@@ -2,7 +2,7 @@
 
 Nov 16, 2026 · @Pablo Roldão
 
-> **Atualizado em 07/12:** o dia 1 e os prompts 3 (usuários, perfis, RLS), 4 (Compras), 5 (Preparação e Vendas) e 6 (Financeiro) estão concluídos: os módulos da 1ª VA estão completos no código. Próximo: prompt 7 (documentação da 1ª VA). As regras de negócio detalhadas estão em `docs/regras-negocio.md` (RN-01 a RN-34). Quando este plano e as RN divergirem, **valem as RN**.
+> **Atualizado em 07/12:** o dia 1 e os prompts 3 (usuários, perfis, RLS), 4 (Compras), 5 (Preparação e Vendas) e 6 (Financeiro) estão concluídos: os módulos da 1ª VA estão completos no código. A documentação técnica (prompt 7) está em `docs/documentacao_1VA.md`. Próximo: prompt 7b (pacote de entrega). As regras de negócio detalhadas estão em `docs/regras-negocio.md` (RN-01 a RN-34). Quando este plano e as RN divergirem, **valem as RN**.
 
 ## Resumo da atividade
 
@@ -321,7 +321,20 @@ Implemente o Financeiro, que consolida o que os outros módulos geram (RN-25 a 2
 Confirme que nenhum título de compra, preparação ou venda é criado fora dos services. Escreva um teste de ponta a ponta: compra de veículo + preparação com serviço e peça + venda com troca e financiamento + baixas, conferindo estoque, custo do veículo, contas a pagar/receber e saldos.
 ```
 
-### 7 — Documentação da 1ª VA (dia 3, 08/12)
+### 7 — Documentação da 1ª VA ✅ feito (07/12)
+
+Entregue em `docs/documentacao_1VA.md`, com os seis tópicos do enunciado e uma seção extra sobre os dados para a 2ª VA. Os diagramas (módulos, MER, sequência do fluxo e fluxo de dados) estão em Mermaid, e a consolidação financeira usa os valores do teste de ponta a ponta.
+
+Ficaram três marcas [CONFERIR] para resolver antes da entrega:
+- **URL do app publicado:** depende do deploy;
+- **carga histórica (RN-33):** aparece duas vezes e depende do prompt 8.
+
+Os diagramas passaram por uma checagem estática de sintaxe, mas não foram renderizados aqui. Confira no GitHub depois do push.
+
+O texto passou depois por uma revisão de estilo (skill humanizer), que mexeu só na prosa. Código, diagramas, números e as marcas [CONFERIR] ficaram iguais.
+
+Prompt original:
+
 
 ```
 Leia o código, as migrations, docs/regras-negocio.md e docs/mer.md e escreva docs/documentacao_1VA.md seguindo os tópicos do enunciado: 1) descrição do sistema (contexto, objetivo, escopo); 2) módulos e relação entre eles; 3) modelo de dados (MER + entidades principais); 4) integração entre módulos, com diagrama de sequência do fluxo compra -> preparação -> venda -> financeiro; 5) regras de negócio (RN-xx) e justificativas; 6) arquitetura e por que foi escolhida.
