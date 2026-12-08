@@ -342,7 +342,20 @@ Use só o que existe no código. Marque com [CONFERIR] o que não tiver certeza.
 O fluxo do item 4 está exercitado de ponta a ponta em tests/integracao/test_ponta_a_ponta.py (use os valores dele como exemplo numérico), e as regras de camada estão em tests/services/test_arquitetura.py: cite os dois como evidência da integração e da arquitetura.
 ```
 
-### 7b — Pacote de entrega (dia 3, 08/12)
+### 7b — Pacote de entrega ✅ feito (07/12)
+
+O que foi entregue e conferido:
+- **README.md** na raiz, e `requirements.txt` e `requirements-dev.txt` com versões fixas (o `pandas` agora explícito).
+- **App publicado** em https://sysauto-odolvmx3bp9lckqmysehuc.streamlit.app/
+- **Varredura de segredos** nos arquivos versionados e nos commits: nenhuma credencial. O único valor de senha encontrado numa URL é o placeholder `[YOUR-PASSWORD]` do Supabase.
+- **Ambiente virtual limpo**, montado a partir do `git archive`: dependências instaladas, 239 testes passando, e o app subindo na tela "Configuração pendente" (sem segredos).
+- **ZIP** `sysauto-1VA.zip` gerado com `git archive` na raiz. Fica fora do git (`*.zip` no `.gitignore`), sem `secrets.toml`, `.env` nem `.git`.
+- **Pendências:**
+  - liberar o professor (usuário de teste no OAuth e cadastro na tela Usuários);
+  - gerar o ZIP de novo se algo mudar antes do envio.
+
+Prompt original:
+
 
 ```
 Prepare o pacote de entrega da 1ª VA. O professor pediu um único ZIP com: código-fonte completo, requirements.txt, scripts SQL/migrations e README com orientações básicas de execução. Nenhuma senha, token, credencial ou chave pode ir no arquivo.
