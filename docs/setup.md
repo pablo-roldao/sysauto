@@ -54,6 +54,8 @@ streamlit run app.py            # http://localhost:8501
 ```
 Entre com o e-mail listado em `admin_emails`: ele é criado como administrador no primeiro login.
 
+Opcional: `python -m scripts.seed_demo` confere o banco e mostra o cenário de demonstração; com `--confirmar`, grava. Rode uma vez só, no banco em que o professor vai testar (detalhes no README, seção "Dados de demonstração").
+
 O RLS (migration 002) fecha as tabelas para a API pública do Supabase (chave `anon`). O app e o Table Editor do Supabase não são afetados, porque conectam como `postgres`.
 
 ## 5. Publicar no Streamlit Community Cloud

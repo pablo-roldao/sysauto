@@ -18,6 +18,8 @@ Este documento descreve o sistema como ele está no código. Os detalhes complet
 5. [Regras de negócio](#5-regras-de-negócio)
 6. [Arquitetura](#6-arquitetura)
 7. [Dados para a 2ª VA](#7-dados-para-a-2ª-va)
+8. [Glossário](#8-glossário)
+9. [Referências](#9-referências)
 
 ## 1. Descrição do sistema
 
@@ -56,6 +58,19 @@ Ficaram fora do escopo, como evolução possível: consignação, comissão de v
 - Um workflow do GitHub Actions (`.github/workflows/manter-banco-ativo.yml`) consulta o banco todo dia, para que o Supabase gratuito não pause o projeto por inatividade.
 - Toda operação grava duas informações de auditoria (RN-31): quem fez (`usuario_email`, o e-mail do usuário logado) e quando gravou (`created_at`).
 - Toda transação grava também a data de negócio (`data_operacao`, RN-32), separada do momento da gravação. É essa data que o BI usa.
+
+### 1.5 Requisitos não funcionais
+
+| Requisito | Como o sistema atende |
+|---|---|
+| Segurança de acesso | Login com conta Google (`st.login()`). Só entra quem está cadastrado e ativo em `usuarios`, e o perfil define o menu e o que cada um pode editar (RN-29, RN-30). Venda abaixo do custo só com perfil admin (RN-34). |
+| Proteção dos dados | RLS ligado em todas as tabelas, o que fecha a API pública do Supabase; as views usam `security_invoker`. Senhas e chaves ficam só nos segredos (`.streamlit/secrets.toml` local ou o painel do Streamlit Cloud). |
+| Auditoria | Toda tabela grava `created_at` e `usuario_email` (RN-31). Cada mudança de status fica num histórico datado. |
+| Integridade | Operação que envolve mais de um módulo roda numa única transação. CHECKs, chaves estrangeiras e triggers barram dados inconsistentes mesmo fora da tela (seção 5.8). |
+| Rastreabilidade | Transações não são apagadas nem editadas. A correção é um estorno que aponta o registro original (`estorno_de`). |
+| Disponibilidade | App no Streamlit Community Cloud e banco no Supabase. Uma rotina diária no GitHub Actions impede que o banco gratuito seja pausado por inatividade (seção 6.5). |
+| Usabilidade | Um item de menu por tela, agrupado por módulo. Todos os cadastros usam o mesmo componente (busca, tabela e diálogos), e os erros aparecem como mensagens de negócio. |
+| Manutenibilidade | Camadas separadas (seção 6), migrations versionadas e 250 testes automatizados. |
 
 ## 2. Módulos
 
@@ -210,6 +225,52 @@ Também não aparecem as ligações de `movimentacoes_estoque`, `movimentacoes_f
 | `vw_vendas` | Venda com cliente, vendedor, itens, total, pagamentos, sinal e situação (inclui `vencido` para orçamento fora da validade). |
 | `vw_servicos_preparacao` | Serviço com placa, veículo e prestador. |
 | `vw_despesas` | Despesa com valor pago e situação. |
+
+### 3.5 Ciclo de vida dos registros
+
+Veículo, compra, venda e serviço têm status, que muda apenas pelas operações do sistema. Cada mudança gera uma linha datada no histórico do registro (`veiculo_status_historico`, `compra_status_historico`, `venda_status_historico` e `servico_status_historico`). O diagrama mostra os caminhos possíveis e a operação que leva a cada um.
+
+```mermaid
+stateDiagram-v2
+    state "Veículo" as Veiculo {
+        [*] --> cadastrado: ficha criada
+        cadastrado --> em_preparacao: compra aprovada ou recebido na troca
+        em_preparacao --> cadastrado: compra ou venda com troca cancelada
+        em_preparacao --> disponivel: liberar para venda
+        disponivel --> em_preparacao: reparo de última hora
+        disponivel --> reservado: orçamento salvo
+        reservado --> disponivel: orçamento recusado, vencido ou sem o carro
+        reservado --> vendido: venda aprovada
+        vendido --> disponivel: venda cancelada
+    }
+    state "Compra" as Compra {
+        [*] --> rascunho: salvar rascunho
+        rascunho --> c_aprovada: aprovar
+        rascunho --> c_recusada: recusar
+        c_aprovada --> c_cancelada: cancelar (estorno)
+        state "aprovada" as c_aprovada
+        state "recusada" as c_recusada
+        state "cancelada" as c_cancelada
+    }
+    state "Venda" as Venda {
+        [*] --> orcamento: salvar orçamento
+        orcamento --> v_aprovada: aprovar
+        orcamento --> v_recusada: recusar
+        v_aprovada --> v_cancelada: cancelar (estorno)
+        state "aprovada" as v_aprovada
+        state "recusada" as v_recusada
+        state "cancelada" as v_cancelada
+    }
+    state "Serviço" as Servico {
+        [*] --> a_fazer: novo serviço
+        a_fazer --> em_andamento: iniciar
+        em_andamento --> concluido: concluir
+        a_fazer --> cancelado: cancelar
+        em_andamento --> cancelado: cancelar
+    }
+```
+
+Os títulos (contas a pagar e a receber) não guardam status. A view calcula a situação a partir das baixas: `aberta` enquanto há saldo, `vencida` se o vencimento passou com saldo, `quitada` quando as baixas somam o valor e `estornada` quando o documento de origem foi cancelado (RN-26).
 
 ## 4. Integração entre módulos
 
@@ -418,7 +479,8 @@ Cada regra tem um código (RN-xx), citado nos testes e no código. O texto compl
 | RN-30 | Perfis com páginas visíveis e editáveis | Cada setor vê o que precisa | `services/permissoes.py` |
 | RN-31 | Toda gravação tem `created_at` e `usuario_email` | Rastreabilidade das operações | Default no banco e service |
 | RN-32 | Toda transação tem `data_operacao`, nunca no futuro | Análise temporal pela data de negócio | Service (`_comum.data_operacao`) |
-| RN-33 | Carga histórica pelos próprios services, com data retroativa | Volume para o BI produzido pelas regras do ERP | [CONFERIR: `scripts/carga_historica.py` ainda não existe] |
+
+| RN-33 | Carga histórica pelos próprios services, com data retroativa | Volume para o BI produzido pelas regras do ERP | Services, com `data_operacao` retroativa (prevista para a 2ª VA) |
 
 ### 5.8 Consistência garantida pelo banco
 
@@ -453,6 +515,7 @@ core/               conexão (pool), autenticação, configuração e segredos, 
 db/migrations/      SQL versionado (001 a 006), nunca editado depois de aplicado
 tests/services/     regras puras, sem banco
 tests/integracao/   services contra PostgreSQL temporário e telas com streamlit AppTest
+scripts/            dados de demonstração (seed_demo.py), carregados pelos services
 docs/               enunciado, regras de negócio, MER, setup e esta documentação
 ```
 
@@ -482,7 +545,7 @@ O enunciado (seção 5) pede organização clara, separação mínima entre dado
 
 ### 6.4 Evidências
 
-A suíte tem 239 testes: 95 de regras puras e 144 de integração contra um PostgreSQL temporário (pgserver), dos quais 38 abrem as telas com `streamlit.testing.AppTest`. Os testes nunca tocam o banco do Supabase.
+A suíte tem 250 testes: 95 de regras puras e 155 de integração contra um PostgreSQL temporário (pgserver), dos quais 39 abrem as telas com `streamlit.testing.AppTest`. Os testes nunca tocam o banco do Supabase.
 
 | Teste | O que prova |
 |---|---|
@@ -491,6 +554,56 @@ A suíte tem 239 testes: 95 de regras puras e 144 de integração contra um Post
 | `tests/integracao/test_rls.py` | Toda tabela tem RLS; um papel sem privilégio não lê nada; as views respeitam o RLS de quem consulta. |
 | `tests/integracao/test_compras.py`, `test_preparacao.py`, `test_vendas.py`, `test_financeiro.py` | Cada RN do módulo, inclusive os bloqueios (cancelar com título pago, vender abaixo do custo sem ser admin, peça sem saldo). |
 | `tests/integracao/test_telas.py` | Toda tela abre sem erro, e as operações principais (compra, orçamento, aprovação, baixa, aporte, despesa) funcionam pelo formulário. |
+| `tests/integracao/test_seed_demo.py` | O cenário de demonstração (seção 6.5) deixa cada etapa pronta para agir, todo registro dele é identificável, as telas abrem com ele carregado e a carga não roda duas vezes. |
+
+### 6.5 Implantação
+
+```mermaid
+flowchart LR
+    U[Navegador do usuário] -->|HTTPS| S[Streamlit Community Cloud<br/>app.py]
+    S -->|login| G[Google OAuth]
+    S -->|Session pooler, porta 5432, SSL| B[(PostgreSQL no Supabase)]
+    R[Repositório no GitHub] -->|publicação a cada push| S
+    A[GitHub Actions<br/>todo dia às 6h] -->|consulta de leitura| B
+```
+
+- O app roda no Streamlit Community Cloud, que publica de novo a cada push no repositório do GitHub.
+- O banco é o PostgreSQL do Supabase. A conexão usa o Session pooler (porta 5432, com SSL), porque a conexão direta do Supabase só funciona em IPv6, e o Streamlit Cloud não tem IPv6.
+- O login usa a conta Google pelo OAuth nativo do Streamlit.
+- Os segredos (URL do banco e credenciais do OAuth) ficam no painel de Secrets do Streamlit Cloud. Na máquina local, ficam em `.streamlit/secrets.toml`, que está fora do Git.
+- A rotina `manter-banco-ativo.yml` faz uma consulta só de leitura todo dia às 9h UTC (6h em Brasília). O segredo `DATABASE_URL` dela fica no GitHub.
+
+Para rodar localmente, o README e `docs/setup.md` trazem o passo a passo. Em resumo:
+
+1. ter Python 3.12 e instalar as dependências com `uv pip install -r requirements-dev.txt`;
+2. copiar `.streamlit/secrets.toml.example` para `.streamlit/secrets.toml` e preencher os segredos;
+3. criar as tabelas com `python -m core.migrate`;
+4. abrir o app com `streamlit run app.py`.
+
+Os testes (`pytest`) sobem um PostgreSQL temporário próprio e não tocam o banco publicado.
+
+**Dados de demonstração.** O script `python -m scripts.seed_demo --confirmar` carrega um cenário fictício pelos próprios services, com datas nos 45 dias anteriores à carga. Ele deixa cada tela pronta para agir:
+
+- compras em rascunho (Tracker e Creta) para aprovar;
+- um carro pronto para liberar para venda (Mobi) e serviços a fazer e em andamento (Gol 2014 e T-Cross);
+- carros disponíveis (HB20 e Polo) e um orçamento aberto com sinal (Corolla) para aprovar;
+- vendas aprovadas com financiamento, troca e parcelado, e títulos a pagar e a receber em aberto.
+
+Todos os registros têm `usuario_email = demonstracao@sysauto.invalid`, e as compras e vendas têm a observação "Dados de demonstração". Antes de gravar, o script confere se a carga já foi feita ou se algum dado do cenário já existe; havendo conflito, não grava nada.
+
+### 6.6 Limitações conhecidas e melhorias previstas
+
+A principal limitação está nas telas de Compras e de Vendas. Depois de salvar um rascunho ou um orçamento, o sistema volta para a lista sem avisar que a operação ainda precisa ser aprovada nem mostrar onde aprovar. A aprovação existe e funciona (seleciona-se a linha na tabela e clica-se em "Aprovar"), mas o passo não fica evidente para quem usa a tela pela primeira vez. Para que a avaliação não comece com o sistema vazio, o app publicado tem dados de demonstração (seção 6.5).
+
+Estão previstas estas melhorias:
+
+- um botão "Salvar e aprovar" nos formulários de Compras e de Vendas, para concluir a operação sem voltar à lista;
+- um aviso depois de salvar ("Rascunho salvo: falta aprovar"), com o botão de aprovação ao lado;
+- alçada de aprovação configurável por perfil, para cada revenda decidir se o próprio comprador ou vendedor efetiva a operação ou se ela passa por um gerente;
+- um guia de primeiros passos na tela inicial, com a ordem dos cadastros necessários;
+- a mesma simplificação nos fluxos de Preparação e Financeiro.
+
+As evoluções de negócio que ficaram fora do escopo estão listadas na seção 1.3. Esta seção segue a ideia da seção de riscos e débitos técnicos do modelo arc42.
 
 ## 7. Dados para a 2ª VA
 
@@ -508,6 +621,44 @@ O modelo foi feito para o BI ler direto do ERP, sem dados externos:
   - `vw_contas_pagar` e `vw_contas_receber` (atraso = `ultima_baixa` − `vencimento`).
 - Resultado líquido: receitas − custo dos veículos vendidos − `despesas` por categoria e competência.
 
+Os dados de demonstração (seção 6.5) ficam fora das análises pelo `usuario_email = demonstracao@sysauto.invalid`.
+
 Nada é sobrescrito, e cada evento tem data de negócio. Por isso dá para reconstruir o estado de qualquer dia e comparar períodos.
 
-[CONFERIR: o volume para análise temporal virá da carga histórica (RN-33, `scripts/carga_historica.py`, ainda não implementada) e do uso real do sistema após a 1ª VA.]
+Hoje os dados vêm do uso do sistema. Para a 2ª VA está prevista uma carga histórica (RN-33) que passa pelos próprios services, com `data_operacao` retroativa. Assim o volume para a análise temporal segue as mesmas regras do ERP.
+
+## 8. Glossário
+
+| Termo | Significado no SysAuto |
+|---|---|
+| Aprovação | Passo que efetiva uma compra ou uma venda. Só ela gera efeitos no estoque e no financeiro. |
+| Baixa | Registro de um pagamento ou recebimento, total ou parcial, de um título. Gera uma movimentação numa conta financeira. |
+| Conta financeira | O caixa ou uma conta bancária da loja. O saldo é a soma das movimentações. |
+| Custo médio | Custo unitário de um acessório ou peça, recalculado a cada entrada. É o valor usado nas saídas. |
+| Custo total do veículo | Aquisição + serviços de preparação concluídos + peças aplicadas (RN-14). É a base da margem. |
+| Data da operação | Data de negócio de uma transação (`data_operacao`), usada pelo BI. É diferente da data de gravação (`created_at`). |
+| Débitos do veículo | IPVA, multa ou gravame pendentes no carro comprado. Podem ser descontados do vendedor e viram conta a pagar ao credor. |
+| Estorno | Novo registro que anula outro, apontando para ele (`estorno_de`). É a única forma de corrigir uma transação. |
+| Gravame | Restrição de financiamento registrada no documento do carro. Precisa ser quitada para a transferência. |
+| Livro-razão | Tabela só de inclusão que registra cada entrada e saída (`movimentacoes_estoque`, `movimentacoes_financeiras`, `baixas`). Saldos são calculados a partir dela. |
+| Margem | Preço de venda do veículo menos o custo total dele. |
+| Orçamento | Venda ainda não efetivada, com validade em dias. Reserva os veículos enquanto vale. |
+| Rascunho | Compra registrada e ainda editável, sem efeitos nos outros módulos até ser aprovada. |
+| Retorno do financiamento | Comissão que a financeira paga à loja sobre o valor financiado pelo cliente. Vira conta a receber. |
+| RLS | Row Level Security do PostgreSQL. Ligado sem políticas, impede o acesso às tabelas pela API pública do Supabase. |
+| Sinal | Pagamento antecipado feito no orçamento. Entra no caixa na hora e conta no total da venda. |
+| Título | Uma conta a pagar ou a receber, com valor, vencimento e saldo. |
+| Troca | Forma de pagamento em que o cliente entrega o próprio carro. O carro entra no estoque, em preparação, com custo igual ao valor da troca. |
+| View | Consulta salva no banco. As views calculam saldo, custo e situação, que não são gravados. |
+
+## 9. Referências
+
+ARC42. *arc42: template for documentation of software and system architecture*. Disponível em: https://arc42.org/overview. Acesso em: 14 dez. 2026.
+
+POSTGRESQL GLOBAL DEVELOPMENT GROUP. *PostgreSQL documentation*. Disponível em: https://www.postgresql.org/docs/. Acesso em: 14 dez. 2026.
+
+STREAMLIT. *Streamlit documentation*. Disponível em: https://docs.streamlit.io/. Acesso em: 14 dez. 2026.
+
+SUPABASE. *Supabase docs: connecting to Postgres*. Disponível em: https://supabase.com/docs/guides/database/connecting-to-postgres. Acesso em: 14 dez. 2026.
+
+UNIVERSIDADE FEDERAL DO AGRESTE DE PERNAMBUCO. *Sistemas de Informação e suas Tecnologias: enunciado do trabalho prático*. Prof. Assuero Fonseca Ximenes. Garanhuns: UFAPE, 2026.

@@ -72,6 +72,29 @@ streamlit run app.py              # http://localhost:8501
 2. Em **Administração → Usuários → Novo**, cadastre os demais usuários com e-mail Google, nome e perfil. O perfil define as telas que cada um vê e edita (RN-30).
 3. Enquanto o OAuth Client estiver em modo "Teste" no Google, cada e-mail também precisa estar na lista de usuários de teste da tela de consentimento ([`docs/setup.md`](docs/setup.md), seção 6).
 
+### Dados de demonstração
+
+Para testar o sistema sem começar do zero, o script `scripts/seed_demo.py` carrega um cenário fictício pelos próprios services, com as mesmas regras e transações do uso real:
+
+```bash
+python -m scripts.seed_demo              # confere o banco e mostra o que será criado, sem gravar
+python -m scripts.seed_demo --confirmar  # grava
+```
+
+O cenário deixa cada tela pronta para agir:
+
+- duas compras em rascunho (Tracker e Creta) esperando "Aprovar";
+- um carro em preparação sem serviço aberto (Mobi), pronto para "Liberar para venda";
+- serviços a fazer e em andamento (Gol 2014 e T-Cross);
+- carros disponíveis (HB20 e Polo) para um novo orçamento;
+- um orçamento aberto com sinal (Corolla), pronto para aprovar;
+- duas vendas aprovadas, com financiamento, troca e parcelado;
+- contas a pagar e a receber em aberto para baixar, e um fluxo de caixa com realizado e previsto.
+
+As datas são relativas ao dia da carga, nos 45 dias anteriores. Todos os registros têm `usuario_email = demonstracao@sysauto.invalid`, e as compras e vendas têm a observação "Dados de demonstração", para que o BI da 2ª VA possa excluí-los.
+
+O script grava no banco configurado (`DATABASE_URL` ou o `secrets.toml`) e roda uma vez só. Antes de gravar, ele confere se os dados já foram carregados ou se algum documento, placa, código ou conta do cenário já existe; se houver conflito, não grava nada. Como as transações são imutáveis, a carga não pode ser apagada depois.
+
 ### Banco sempre ativo
 
 O Supabase gratuito pausa projetos sem atividade. O workflow [`.github/workflows/manter-banco-ativo.yml`](.github/workflows/manter-banco-ativo.yml) roda todo dia no GitHub Actions e faz consultas de leitura no banco (`python -m core.manter_ativo`), sem intervenção manual. Ele precisa do segredo `DATABASE_URL` no repositório ([`docs/setup.md`](docs/setup.md), seção 7).
@@ -84,7 +107,7 @@ pytest                            # suíte completa
 pytest tests/services -q          # só as regras puras, sem banco
 ```
 
-Os testes de integração sobem um PostgreSQL temporário próprio (pgserver) e nunca tocam o Supabase. A suíte cobre as regras de cada módulo, um fluxo de ponta a ponta (compra → preparação → venda → baixas), RLS, regras de arquitetura e as telas (com `streamlit.testing`).
+Os testes de integração sobem um PostgreSQL temporário próprio (pgserver) e nunca tocam o Supabase. A suíte cobre as regras de cada módulo, um fluxo de ponta a ponta (compra → preparação → venda → baixas), RLS, regras de arquitetura, as telas (com `streamlit.testing`) e o cenário de demonstração.
 
 ## Estrutura
 
@@ -94,6 +117,7 @@ pages/              telas (só interface; chamam services/)
 services/           regras de negócio, validações e transações
 repositories/       SQL, um arquivo por área
 core/               conexão com o banco, autenticação, configuração, migrations
+scripts/            dados de demonstração (seed_demo.py)
 db/migrations/      scripts SQL versionados (001 a 006)
 tests/services/     testes das regras puras
 tests/integracao/   testes com PostgreSQL temporário e testes das telas
