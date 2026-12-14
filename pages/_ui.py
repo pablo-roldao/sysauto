@@ -11,7 +11,12 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from streamlit.errors import StreamlitPageNotFoundError
+
+from core.auth import usuario_atual
+from pages._rotas import ROTAS
 from services.erros import RegraNegocioError
+from services.permissoes import paginas_visiveis
 
 MENSAGEM_EXCLUSAO = {
     "excluido": "Registro excluído.",
@@ -24,10 +29,59 @@ def avisar(mensagem: str) -> None:
     st.session_state["_aviso"] = mensagem
 
 
+def proximo_passo(texto: str, pagina: str | None = None) -> None:
+    """Guarda, para depois do st.rerun(), o resultado da operação e a próxima etapa (chave de
+    pages/_rotas.py). A tela mostra os dois no topo, com um atalho para a etapa."""
+    st.session_state["_proximo"] = (texto, pagina)
+
+
 def mostrar_aviso() -> None:
     mensagem = st.session_state.pop("_aviso", None)
     if mensagem:
         st.toast(mensagem, icon=":material/check_circle:")
+    proximo = st.session_state.pop("_proximo", None)
+    if proximo:
+        texto, pagina = proximo
+        with st.container(border=True, horizontal=True, vertical_alignment="center"):
+            st.success(texto, icon=":material/check_circle:", width="stretch")
+            if pagina and pagina in paginas_visiveis(usuario_atual().perfil):
+                atalho(pagina)
+
+
+def atalho(pagina: str, rotulo: str | None = None) -> None:
+    """Link para outra tela do menu (chave de pages/_rotas.py)."""
+    caminho, titulo, icone = ROTAS[pagina]
+    try:
+        st.page_link(caminho, label=rotulo or f"Ir para {titulo}", icon=icone)
+    except StreamlitPageNotFoundError:  # página aberta fora do app.py (testes): sem rota, sem atalho
+        st.caption(rotulo or f"Ir para {titulo}")
+
+
+def tabela_com_acoes(linhas: list[dict], acoes: list[str | None], chave: str, alt: str,
+                     selecionavel: bool = False, column_config: dict | None = None,
+                     rotulo: str = "Ação", estilo=None) -> tuple[int | None, int | None, str | None]:
+    """Tabela com um botão de ação em cada linha (o rótulo vem de `acoes`; None = sem botão).
+    `estilo` recebe o DataFrame e devolve um Styler (destaque de linhas).
+    Devolve (linha selecionada, linha clicada, rótulo clicado). O clique fica na sessão em
+    `{chave}_acao`, o que também permite acionar a ação pelos testes (AppTest)."""
+
+    def ao_clicar() -> None:
+        clique = st.session_state[f"{chave}_clique"]
+        st.session_state[f"{chave}_acao"] = {"linha": clique.row, "rotulo": clique.label}
+
+    df = pd.DataFrame(linhas)
+    df.insert(0, rotulo, acoes)
+    config = {rotulo: st.column_config.ButtonColumn(rotulo, key=f"{chave}_clique", on_click=ao_clicar, pinned=True),
+              **(column_config or {})}
+    evento = st.dataframe(estilo(df) if estilo else df, hide_index=True, column_config=config, key=f"{chave}_tabela", alt=alt,
+                          **({"on_select": "rerun", "selection_mode": "single-row"} if selecionavel else {}))
+    selecionada = None
+    if selecionavel and evento.selection.rows and evento.selection.rows[0] < len(linhas):
+        selecionada = evento.selection.rows[0]
+    acao = st.session_state.pop(f"{chave}_acao", None)
+    if acao and acao["linha"] < len(linhas):
+        return selecionada, acao["linha"], acao["rotulo"]
+    return selecionada, None, None
 
 
 def formatar_documento(doc: str | None) -> str:

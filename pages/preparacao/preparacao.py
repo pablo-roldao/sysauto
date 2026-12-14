@@ -1,5 +1,5 @@
-"""Preparação dos veículos para venda (RN-09 a 14). Só interface: as regras estão em
-services/preparacao.py."""
+"""Preparação dos veículos para venda (RN-09 a 14): serviços e peças, em passos guiados até
+a liberação para venda. Só interface: as regras estão em services/preparacao.py."""
 
 from datetime import date
 
@@ -7,7 +7,8 @@ import pandas as pd
 import streamlit as st
 
 from core.auth import usuario_atual
-from pages._ui import executar, formatar_data, formatar_moeda, mostrar_aviso, tabela_simples
+from pages._ui import (executar, formatar_data, formatar_moeda, mostrar_aviso, proximo_passo, tabela_com_acoes,
+                       tabela_simples)
 from services import financeiro, veiculos
 from services import preparacao as svc
 from services.permissoes import pode_editar
@@ -44,15 +45,29 @@ def dialogo_servico(veiculo: dict, servico: dict | None) -> None:
                              index=lista.index(s["fornecedor_id"]) if s.get("fornecedor_id") in lista else None,
                              key="srv_prestador",
                              help="Sem prestador = equipe própria. Com prestador e valor, concluir gera conta a pagar.")
+    if not prestadores:
+        st.caption("Para serviço de terceiro, cadastre a oficina em Cadastros → Fornecedores (tipo Prestador de "
+                   "serviço). Sem prestador, o serviço é da equipe própria.")
+    ja_feito = False
+    if not servico:
+        ja_feito = st.toggle("Serviço já feito (registrar como concluído)", key="srv_ja_feito",
+                             help="Registra o serviço já concluído: entra no custo do veículo e, com prestador e "
+                                  "valor, gera a conta a pagar.")
     c3, c4 = st.columns(2)
     vencimento = c3.date_input("Vencimento da conta a pagar", value=s.get("vencimento"), format="DD/MM/YYYY",
                                key="srv_vencimento", help="Se vazio, vence na data da conclusão.")
-    dia = c4.date_input("Data do registro", value=s.get("data_operacao") or date.today(), max_value=date.today(),
+    dia = c4.date_input("Data do serviço" if ja_feito else "Data do registro",
+                        value=s.get("data_operacao") or date.today(), max_value=date.today(),
                         format="DD/MM/YYYY", key="srv_data", disabled=bool(servico))
-    if st.button("Salvar", type="primary", icon=":material/save:", key="srv_salvar"):
+    if ja_feito and prestador and valor > 0:
+        st.info(f"Gera uma conta a pagar de {formatar_moeda(valor)} a {prestadores[prestador].rsplit(' (', 1)[0]}.",
+                icon=":material/receipt_long:")
+    rotulo = "Registrar serviço concluído" if ja_feito else "Salvar"
+    if st.button(rotulo, type="primary", icon=":material/save:", key="srv_salvar"):
         dados = {"veiculo_id": veiculo["id"], "categoria": categoria, "descricao": descricao, "valor": valor,
-                 "fornecedor_id": prestador, "vencimento": vencimento, "data_operacao": dia}
-        if executar(lambda: svc.salvar_servico(servico["id"] if servico else None, dados, usuario), "Serviço salvo."):
+                 "fornecedor_id": prestador, "vencimento": vencimento, "data_operacao": dia, "ja_concluido": ja_feito}
+        if executar(lambda: svc.salvar_servico(servico["id"] if servico else None, dados, usuario),
+                    "Serviço concluído." if ja_feito else "Serviço salvo."):
             st.rerun()
 
 
@@ -126,12 +141,42 @@ def dialogo_voltar(veiculo: dict) -> None:
 # ---------------------------------------------------------------- detalhe do veículo
 
 
+def liberar(veiculo: dict) -> None:
+    if executar(lambda: svc.liberar_para_venda(veiculo["id"], usuario), f"{veiculo['placa']} liberado para venda."):
+        proximo_passo(f"{veiculo['placa']} liberado: já aparece como disponível em Vendas.", "vendas")
+        st.rerun()
+
+
+def passos(veiculo: dict, servicos: list[dict]) -> None:
+    """1. lançar serviços e peças → 2. concluir os serviços → 3. liberar para venda."""
+    abertos = veiculo["servicos_abertos"]
+    atual = 2 if abertos else 3
+    textos = ["Lance serviços e peças", "Conclua os serviços", "Libere para venda"]
+    with st.container(horizontal=True, vertical_alignment="center"):
+        for n, texto in enumerate(textos, start=1):
+            if n < atual:
+                st.badge(f"{n}. {texto}", icon=":material/check:", color="green")
+            elif n == atual:
+                st.badge(f"{n}. {texto}", icon=":material/arrow_forward:", color="blue")
+            else:
+                st.badge(f"{n}. {texto}", color="gray")
+    if abertos:
+        st.caption(f"{abertos} serviço(s) em aberto: use \"Iniciar\" e \"Concluir\" na linha de cada um (ou cancele). "
+                   "Depois, libere o veículo.")
+    elif not servicos:
+        st.caption("Sem serviço lançado. Se o carro não precisa de nada, já pode liberar para venda.")
+    else:
+        st.caption("Serviços concluídos: o veículo está pronto para liberar.")
+
+
 def painel(veiculo: dict) -> None:
     dados = svc.detalhe(veiculo["id"])
     servicos, pecas = dados["servicos"], dados["pecas"]
     em_preparacao = veiculo["status"] == "em_preparacao"
     with st.container(border=True):
         st.subheader(f"{veiculo['marca']} {veiculo['modelo']} {veiculo['ano_modelo']} · {veiculo['placa']}")
+        if em_preparacao:
+            passos(veiculo, servicos)
         with st.container(horizontal=True):
             st.metric("Aquisição", formatar_moeda(veiculo["custo_aquisicao"]), border=True)
             st.metric("Serviços concluídos", formatar_moeda(veiculo["custo_servicos"]), border=True)
@@ -141,20 +186,18 @@ def painel(veiculo: dict) -> None:
 
         if edita:
             with st.container(horizontal=True):
-                if st.button("Novo serviço", icon=":material/add:", key="prep_novo_servico", disabled=not em_preparacao):
-                    limpar("srv_")
-                    dialogo_servico(veiculo, None)
-                if st.button("Usar peça", icon=":material/build:", key="prep_usar_peca", disabled=not em_preparacao):
-                    limpar("pec_")
-                    dialogo_peca(veiculo)
                 if em_preparacao:
                     abertos = veiculo["servicos_abertos"]
                     if st.button("Liberar para venda", icon=":material/sell:", type="primary", key="prep_liberar",
                                  disabled=abertos > 0,
                                  help=f"Há {abertos} serviço(s) a fazer ou em andamento." if abertos else None):
-                        if executar(lambda: svc.liberar_para_venda(veiculo["id"], usuario),
-                                    f"{veiculo['placa']} liberado para venda."):
-                            st.rerun()
+                        liberar(veiculo)
+                    if st.button("Novo serviço", icon=":material/add:", key="prep_novo_servico"):
+                        limpar("srv_")
+                        dialogo_servico(veiculo, None)
+                    if st.button("Usar peça", icon=":material/build:", key="prep_usar_peca"):
+                        limpar("pec_")
+                        dialogo_peca(veiculo)
                 elif st.button("Voltar para preparação", icon=":material/car_repair:", key="prep_voltar"):
                     dialogo_voltar(veiculo)
 
@@ -163,31 +206,30 @@ def painel(veiculo: dict) -> None:
             if not servicos:
                 st.caption("Nenhum serviço registrado.")
             else:
-                evento = st.dataframe(pd.DataFrame([{
-                    "Data": formatar_data(s["data_operacao"]), "Categoria": svc.CATEGORIAS[s["categoria"]],
-                    "Descrição": s["descricao"], "Prestador": s["prestador"] or "Equipe própria",
-                    "Valor": formatar_moeda(s["valor"]), "Status": svc.STATUS[s["status"]],
-                } for s in servicos]), hide_index=True, on_select="rerun", selection_mode="single-row",
-                    key="prep_tabela_servicos", alt="Serviços de preparação do veículo")
-                linhas = evento.selection.rows
-                escolhido = servicos[linhas[0]] if linhas and linhas[0] < len(servicos) else None
-                if edita and escolhido:
-                    aberto = escolhido["status"] in svc.ABERTOS
+                acao_linha = {"a_fazer": ":material/play_arrow: Iniciar", "em_andamento": ":material/task_alt: Concluir"}
+                indice, clicado, _ = tabela_com_acoes(
+                    [{"Data": formatar_data(s["data_operacao"]), "Categoria": svc.CATEGORIAS[s["categoria"]],
+                      "Descrição": s["descricao"], "Prestador": s["prestador"] or "Equipe própria",
+                      "Valor": formatar_moeda(s["valor"]), "Status": svc.STATUS[s["status"]]} for s in servicos],
+                    [acao_linha.get(s["status"]) if edita and em_preparacao else None for s in servicos],
+                    "prep_servicos", "Serviços de preparação do veículo", selecionavel=True)
+                if clicado is not None:
+                    servico = servicos[clicado]
+                    if servico["status"] == "a_fazer":
+                        if executar(lambda: svc.iniciar(servico["id"], usuario), "Serviço iniciado."):
+                            st.rerun()
+                    elif servico["status"] == "em_andamento":
+                        dialogo_concluir(servico)
+                escolhido = servicos[indice] if indice is not None else None
+                if edita and escolhido and escolhido["status"] in svc.ABERTOS:
                     with st.container(horizontal=True):
-                        if st.button("Editar", icon=":material/edit:", key="prep_editar_servico", disabled=not aberto):
+                        if st.button("Editar", icon=":material/edit:", key="prep_editar_servico"):
                             limpar("srv_")
                             dialogo_servico(veiculo, escolhido)
-                        if st.button("Iniciar", icon=":material/play_arrow:", key="prep_iniciar_servico",
-                                     disabled=escolhido["status"] != "a_fazer"):
-                            if executar(lambda: svc.iniciar(escolhido["id"], usuario), "Serviço iniciado."):
-                                st.rerun()
-                        if st.button("Concluir", icon=":material/task_alt:", key="prep_concluir_servico",
-                                     disabled=escolhido["status"] != "em_andamento"):
-                            dialogo_concluir(escolhido)
-                        if st.button("Cancelar", icon=":material/block:", key="prep_cancelar_servico", disabled=not aberto):
+                        if st.button("Cancelar serviço", icon=":material/block:", key="prep_cancelar_servico"):
                             dialogo_cancelar_servico(escolhido)
-                elif edita:
-                    st.caption("Selecione um serviço para editar, iniciar, concluir ou cancelar.")
+                elif edita and any(s["status"] in svc.ABERTOS for s in servicos):
+                    st.caption("Marque a linha de um serviço em aberto para editar ou cancelar.")
             if dados["contas_pagar"]:
                 st.markdown("**Contas a pagar geradas**")
                 tabela_simples([{"Vencimento": formatar_data(t["vencimento"]), "Favorecido": t["favorecido"],
@@ -225,6 +267,8 @@ def painel(veiculo: dict) -> None:
 
 mostrar_aviso()
 st.title("Preparação")
+st.caption("Todo carro comprado (ou recebido na troca) chega aqui. Lance os serviços e as peças, conclua os serviços "
+           "e libere para venda.")
 with st.container(horizontal=True, vertical_alignment="bottom"):
     situacao = st.segmented_control("Situação", list(FILTROS), format_func=FILTROS.get, default="em_preparacao",
                                     required=True, key="prep_filtro")
@@ -232,17 +276,39 @@ with st.container(horizontal=True, vertical_alignment="bottom"):
 
 lista = svc.veiculos(situacao, busca)
 if not lista:
-    st.info("Nenhum veículo nesta situação. Compras aprovadas e trocas entram aqui como 'Em preparação'.",
+    st.info("Nenhum veículo nesta situação. Compras registradas e trocas entram aqui como 'Em preparação'.",
             icon=":material/info:")
-else:
-    evento = st.dataframe(pd.DataFrame([{
-        "Placa": v["placa"], "Veículo": f"{v['marca']} {v['modelo']} {v['ano_modelo']}",
-        "Dias em estoque": v["dias_em_estoque"], "Aquisição": formatar_moeda(v["custo_aquisicao"]),
-        "Serviços": formatar_moeda(v["custo_servicos"]), "Peças": formatar_moeda(v["custo_pecas"]),
-        "Custo total": formatar_moeda(v["custo_acumulado"]), "Serviços abertos": v["servicos_abertos"],
-    } for v in lista]), hide_index=True, on_select="rerun", selection_mode="single-row", key="prep_tabela",
-        alt="Veículos em preparação com custos e serviços abertos")
-    st.caption(f"{len(lista)} veículo(s). Selecione um para lançar serviços e peças.")
-    linhas = evento.selection.rows
-    if linhas and linhas[0] < len(lista):
-        painel(lista[linhas[0]])
+    st.stop()
+
+
+def pronto(v: dict) -> str:
+    if v["status"] != "em_preparacao":
+        return "Liberado"
+    return "Sim" if not v["servicos_abertos"] else f"Não ({v['servicos_abertos']} serviço(s) em aberto)"
+
+
+def acao(v: dict) -> str:
+    if edita and v["status"] == "em_preparacao" and not v["servicos_abertos"]:
+        return ":material/sell: Liberar para venda"
+    return ":material/visibility: Abrir"
+
+
+indice, clicada, _ = tabela_com_acoes(
+    [{"Placa": v["placa"], "Veículo": f"{v['marca']} {v['modelo']} {v['ano_modelo']}",
+      "Pronto para venda": pronto(v), "Dias em estoque": v["dias_em_estoque"],
+      "Aquisição": formatar_moeda(v["custo_aquisicao"]), "Serviços": formatar_moeda(v["custo_servicos"]),
+      "Peças": formatar_moeda(v["custo_pecas"]), "Custo total": formatar_moeda(v["custo_acumulado"]),
+      "Serviços abertos": v["servicos_abertos"]} for v in lista],
+    [acao(v) for v in lista], "prep", "Veículos em preparação com custos e serviços abertos", selecionavel=True)
+st.caption(f"{len(lista)} veículo(s). \"Abrir\" (ou marcar a linha) mostra os passos, serviços e peças do veículo.")
+if clicada is not None:
+    if acao(lista[clicada]).endswith("Liberar para venda"):
+        liberar(lista[clicada])
+    st.session_state["prep_detalhe"] = lista[clicada]["id"]
+if indice is not None:
+    st.session_state["prep_detalhe"] = lista[indice]["id"]
+atual = next((v for v in lista if v["id"] == st.session_state.get("prep_detalhe")), None)
+if atual is None and len(lista) == 1:
+    atual = lista[0]  # um carro só: já abre o painel dele
+if atual:
+    painel(atual)

@@ -116,7 +116,9 @@ def _travar_servico(conn: psycopg.Connection, id_: int, permitidos: tuple[str, .
 
 
 def salvar_servico(id_: int | None, dados: dict, usuario_email: str) -> int:
-    """Cria (veículo em_preparacao) ou edita um serviço ainda não concluído."""
+    """Cria (veículo em_preparacao) ou edita um serviço ainda não concluído. Com
+    `ja_concluido`, o serviço novo é registrado já feito: passa por a fazer, em andamento e
+    concluído na mesma data e, com prestador e valor, gera a conta a pagar (RN-11)."""
     usuario = exigir_usuario(usuario_email)
     campos = validar_servico(dados)
     with erros_do_banco(), transacao() as conn:
@@ -129,6 +131,9 @@ def salvar_servico(id_: int | None, dados: dict, usuario_email: str) -> int:
             dia = data_operacao(dados.get("data_operacao"), minima=_data_minima(conn, veiculo_id))
             id_ = repo.inserir_servico(conn, {**campos, "veiculo_id": veiculo_id, "data_operacao": dia}, usuario)
             repo.mudar_status_servico(conn, id_, None, "a_fazer", "Serviço registrado", dia, usuario)
+            if dados.get("ja_concluido"):
+                repo.mudar_status_servico(conn, id_, "a_fazer", "em_andamento", None, dia, usuario)
+                _concluir(conn, id_, usuario, dia, campos["vencimento"])
         else:
             servico = _travar_servico(conn, id_, ABERTOS, "editar")
             _exigir_em_preparacao(conn, servico["veiculo_id"])
@@ -151,18 +156,23 @@ def concluir(id_: int, usuario_email: str, data: date | str | None = None,
     """Conclui; com prestador e valor > 0 gera a conta a pagar na mesma transação (RN-11)."""
     usuario = exigir_usuario(usuario_email)
     with erros_do_banco(), transacao() as conn:
-        servico = _travar_servico(conn, id_, ("em_andamento",), "concluir")
-        veiculo = _exigir_em_preparacao(conn, servico["veiculo_id"])
-        dia = data_operacao(data, minima=servico["data_operacao"])
-        prestador = _exigir_prestador(conn, servico["fornecedor_id"])
-        if prestador and servico["valor"] > 0:
-            vence = data_opcional(vencimento, "Vencimento") or servico["vencimento"] or dia
-            financeiro._gerar_contas_pagar(
-                conn, fornecedor_id=prestador["id"], favorecido=prestador["nome"],
-                descricao=f"{CATEGORIAS[servico['categoria']]}: {servico['descricao']} ({veiculo['placa']})",
-                origem="servico_preparacao", documento_id=id_, valor=servico["valor"], parcelas=1,
-                primeiro_vencimento=vence, data=dia, usuario=usuario)
-        repo.mudar_status_servico(conn, id_, "em_andamento", "concluido", None, dia, usuario)
+        _concluir(conn, id_, usuario, data, vencimento)
+
+
+def _concluir(conn: psycopg.Connection, id_: int, usuario: str, data: date | str | None,
+              vencimento: date | str | None) -> None:
+    servico = _travar_servico(conn, id_, ("em_andamento",), "concluir")
+    veiculo = _exigir_em_preparacao(conn, servico["veiculo_id"])
+    dia = data_operacao(data, minima=servico["data_operacao"])
+    prestador = _exigir_prestador(conn, servico["fornecedor_id"])
+    if prestador and servico["valor"] > 0:
+        vence = data_opcional(vencimento, "Vencimento") or servico["vencimento"] or dia
+        financeiro._gerar_contas_pagar(
+            conn, fornecedor_id=prestador["id"], favorecido=prestador["nome"],
+            descricao=f"{CATEGORIAS[servico['categoria']]}: {servico['descricao']} ({veiculo['placa']})",
+            origem="servico_preparacao", documento_id=id_, valor=servico["valor"], parcelas=1,
+            primeiro_vencimento=vence, data=dia, usuario=usuario)
+    repo.mudar_status_servico(conn, id_, "em_andamento", "concluido", None, dia, usuario)
 
 
 def cancelar_servico(id_: int, motivo: str, usuario_email: str, data: date | str | None = None) -> None:

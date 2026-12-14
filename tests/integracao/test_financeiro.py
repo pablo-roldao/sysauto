@@ -27,7 +27,6 @@ def compra_parcelada(base):
     """Compra de 30.000 em 3 parcelas mensais (contas a pagar ao vendedor)."""
     id_ = compra_veiculo(base, valor="30000", pagamentos=[
         {"forma": "parcelado", "valor": "30000", "parcelas": 3, "primeiro_vencimento": HOJE + timedelta(days=30)}])
-    compras.aprovar(id_, USUARIO)
     return {**base, "compra": id_, "titulos": [t["id"] for t in financeiro.listar_contas_pagar()]}
 
 
@@ -121,7 +120,6 @@ def test_baixas_sao_imutaveis(conn, compra_parcelada):
 def test_titulo_vencido(conn, base):
     id_ = compra_veiculo(base, data=HOJE - timedelta(days=40), pagamentos=[
         {"forma": "parcelado", "valor": "50000", "parcelas": 1, "primeiro_vencimento": HOJE - timedelta(days=10)}])
-    compras.aprovar(id_, USUARIO)
     [t] = financeiro.listar_contas_pagar(status="vencida")
     assert t["saldo"] == Decimal("50000.00")
     assert financeiro.listar_contas_pagar(vence_ate=HOJE - timedelta(days=11)) == []
@@ -218,7 +216,6 @@ def test_fluxo_previsto_soma_titulos_e_vencidos(loja):
     vencida = compra_veiculo(loja, valor="1000", placa="ZZZ9Z99", chassi="9BWZZZ377VT009999", data=HOJE - timedelta(days=40),
                              pagamentos=[{"forma": "parcelado", "valor": "1000", "parcelas": 1,
                                           "primeiro_vencimento": HOJE - timedelta(days=5)}])
-    compras.aprovar(vencida, USUARIO)
     id_ = orcamento(loja, pagamentos=[
         {"forma": "parcelado", "valor": "60000", "parcelas": 2, "primeiro_vencimento": HOJE + timedelta(days=10)}])
     vendas.aprovar(id_, USUARIO)

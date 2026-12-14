@@ -11,12 +11,12 @@ O acesso é por conta Google, e só entra quem um administrador cadastrou (veja 
 | Módulo | O que faz | Telas |
 |---|---|---|
 | Cadastros | Clientes, fornecedores, vendedores, marcas e modelos | Clientes, Fornecedores, Vendedores, Marcas e modelos |
-| Compras | Compra de veículo ou acessórios, à vista ou parcelada, com débitos do veículo | Compras |
+| Compras | Compra de veículo ou acessórios num formulário só, à vista ou parcelada, com débitos do veículo | Compras |
 | Estoque | Veículo como item único com status e histórico; acessórios com saldo e custo médio | Veículos, Acessórios e peças |
-| Preparação | Serviços de oficina, estética e documentação, peças aplicadas, custo total do veículo | Preparação |
-| Vendas | Orçamento com reserva, sinal, pagamento misto, troca, aprovação, cancelamento e recibo | Vendas |
+| Preparação | Passos até a liberação para venda: serviços de oficina, estética e documentação, peças aplicadas, custo total do veículo | Preparação |
+| Vendas | Venda fechada num formulário só ou orçamento com reserva e sinal, pagamento misto, troca, cancelamento e recibo | Vendas |
 | Financeiro | Caixa e bancos, contas a pagar e a receber com baixas, despesas, fluxo de caixa | Contas financeiras, Contas a pagar, Contas a receber, Despesas, Fluxo de caixa |
-| Acesso | Login Google, perfis (admin, vendedor, financeiro, preparação) e cadastro de usuários | Usuários |
+| Início e acesso | Pendências do perfil com atalho para cada tela e primeiros passos; login Google, perfis (admin, vendedor, financeiro, preparação) e cadastro de usuários | Início, Usuários |
 
 A descrição completa está em [`docs/documentacao_1VA.md`](docs/documentacao_1VA.md). O modelo de dados está em [`docs/mer.md`](docs/mer.md) e as regras de negócio (RN-01 a RN-34) em [`docs/regras-negocio.md`](docs/regras-negocio.md).
 
@@ -83,15 +83,21 @@ python -m scripts.seed_demo --confirmar  # grava
 
 O cenário deixa cada tela pronta para agir:
 
-- duas compras em rascunho (Tracker e Creta) esperando "Aprovar";
-- um carro em preparação sem serviço aberto (Mobi), pronto para "Liberar para venda";
+- três carros em preparação sem serviço aberto (Mobi, Tracker e Creta), prontos para "Liberar para venda";
 - serviços a fazer e em andamento (Gol 2014 e T-Cross);
-- carros disponíveis (HB20 e Polo) para um novo orçamento;
-- um orçamento aberto com sinal (Corolla), pronto para aprovar;
+- carros disponíveis (HB20 e Polo) para uma nova venda;
+- um orçamento aberto com sinal (Corolla), com o botão "Fechar venda" na linha;
 - duas vendas aprovadas, com financiamento, troca e parcelado;
 - contas a pagar e a receber em aberto para baixar, e um fluxo de caixa com realizado e previsto.
 
 As datas são relativas ao dia da carga, nos 45 dias anteriores. Todos os registros têm `usuario_email = demonstracao@sysauto.invalid`, e as compras e vendas têm a observação "Dados de demonstração", para que o BI da 2ª VA possa excluí-los.
+
+Compras gravadas como rascunho por versões anteriores do sistema podem ser aprovadas pelo script `scripts/aprovar_rascunhos.py`, que também passa pelos services:
+
+```bash
+python -m scripts.aprovar_rascunhos              # lista as compras em rascunho, sem gravar
+python -m scripts.aprovar_rascunhos --confirmar  # aprova cada uma
+```
 
 O script grava no banco configurado (`DATABASE_URL` ou o `secrets.toml`) e roda uma vez só. Antes de gravar, ele confere se os dados já foram carregados ou se algum documento, placa, código ou conta do cenário já existe; se houver conflito, não grava nada. Como as transações são imutáveis, a carga não pode ser apagada depois.
 
@@ -117,7 +123,7 @@ pages/              telas (só interface; chamam services/)
 services/           regras de negócio, validações e transações
 repositories/       SQL, um arquivo por área
 core/               conexão com o banco, autenticação, configuração, migrations
-scripts/            dados de demonstração (seed_demo.py)
+scripts/            dados de demonstração (seed_demo.py) e aprovação de rascunhos antigos
 db/migrations/      scripts SQL versionados (001 a 006)
 tests/services/     testes das regras puras
 tests/integracao/   testes com PostgreSQL temporário e testes das telas

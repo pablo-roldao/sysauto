@@ -20,16 +20,14 @@ def loja(conn, base):
     carros = []
     for valor, placa, chassi in (("50000", "ABC1D23", "9BWZZZ377VT004251"), ("40000", "DEF4G56", "9BWZZZ377VT004252")):
         compra = compra_veiculo(base, valor=valor, placa=placa, chassi=chassi, data=HOJE - timedelta(days=30))
-        compras.aprovar(compra, USUARIO)
         veiculo = veiculo_da_compra(conn, compra)["id"]
         preparacao.liberar_para_venda(veiculo, USUARIO)
         carros.append(veiculo)
     tapete = acessorios.criar({"codigo": "TAP-01", "nome": "Tapete", "preco_venda": "150"}, USUARIO)
-    compra = compras.salvar_rascunho(None, {
+    compra = compras.registrar({
         "tipo": "acessorios", "fornecedor_id": base["loja"], "data_operacao": HOJE - timedelta(days=30),
         "itens": [{"acessorio_id": tapete, "quantidade": 5, "custo_unitario": "40"}],
         "pagamentos": [{"forma": "pix", "valor": "200", "conta_financeira_id": base["caixa"]}]}, USUARIO)
-    compras.aprovar(compra, USUARIO)
     cliente = pessoas.criar("clientes", {"tipo_pessoa": "PF", "nome": "Maria Cliente",
                                          "documento": "111.444.777-35"}, USUARIO)
     vendedor = pessoas.criar("vendedores", {"nome": "Carlos Vendas", "cpf": "390.533.447-05"}, USUARIO)
@@ -301,3 +299,47 @@ def test_recibo_so_de_venda_aprovada(loja):
     vendas.aprovar(id_, USUARIO)
     html = recibo.gerar_html(vendas.recibo(id_))
     assert "Maria Cliente" in html and "ABC1D23" in html and "R$ 60.000,00" in html
+
+
+# ---------------------------------------------------------------- venda direta (fechar)
+
+
+def dados_venda(loja, itens=None, pagamentos=None, data=HOJE):
+    return {"cliente_id": loja["cliente"], "vendedor_id": loja["vendedor_id"], "data_operacao": data,
+            "itens": itens if itens is not None else [{"veiculo_id": loja["carros"][0], "preco_unitario": "60000"}],
+            "pagamentos": pagamentos if pagamentos is not None else
+            [{"forma": "pix", "valor": "60000", "conta_financeira_id": loja["caixa"]}]}
+
+
+def test_fechar_venda_direta(conn, loja):
+    antes = saldo_conta(conn, loja["caixa"])
+    id_ = vendas.fechar(dados_venda(loja), USUARIO)
+    venda = vendas.detalhe(id_)
+    assert venda["venda"]["status"] == "aprovada" and venda["venda"]["data_venda"] == HOJE
+    assert status_veiculo(conn, loja["carros"][0]) == "vendido"
+    assert saldo_conta(conn, loja["caixa"]) - antes == Decimal("60000.00")
+    assert [h["status_novo"] for h in venda["historico"]] == ["orcamento", "aprovada"]
+
+
+def test_fechar_retroativo_com_troca_e_financiamento(conn, loja):
+    dia = HOJE - timedelta(days=20)  # retroativa: não pode liberar a reserva no meio da operação
+    usado = {"modelo_id": loja["modelo"], "placa": "GHI7J89", "chassi": "9BWZZZ377VT004253",
+             "ano_fabricacao": 2015, "ano_modelo": 2015, "preco_venda": "25000"}
+    id_ = vendas.fechar(dados_venda(loja, data=dia, pagamentos=[
+        {"forma": "troca", "valor": "20000", "veiculo_novo": usado},
+        {"forma": "financiamento", "valor": "40000", "fornecedor_id": loja["financeira"], "percentual_retorno": "1",
+         "primeiro_vencimento": HOJE}]), USUARIO)
+    detalhe = vendas.detalhe(id_)
+    assert detalhe["venda"]["data_venda"] == dia
+    assert {t["origem"] for t in detalhe["contas_receber"]} == {"venda_financiamento", "retorno_financiamento"}
+    troca = conn.execute("SELECT status FROM veiculos WHERE placa = 'GHI7J89'").fetchone()
+    assert troca["status"] == "em_preparacao"
+
+
+def test_fechar_que_nao_fecha_nao_grava_nada(conn, loja):
+    antes = contar(conn, "vendas")
+    with pytest.raises(RegraNegocioError, match="Faltam"):
+        vendas.fechar(dados_venda(loja, pagamentos=[{"forma": "pix", "valor": "100", "conta_financeira_id": loja["caixa"]}]),
+                      USUARIO)
+    assert contar(conn, "vendas") == antes
+    assert status_veiculo(conn, loja["carros"][0]) == "disponivel"  # a reserva também voltou

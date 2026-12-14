@@ -1,15 +1,15 @@
-"""Tela comum de Contas a pagar e Contas a receber: filtros, vencidos em destaque, baixa
-total ou parcial e estorno de baixa (RN-26, RN-28). Os títulos nascem só nas operações."""
+"""Tela comum de Contas a pagar e Contas a receber: filtros (começa nos títulos em aberto),
+vencidos em destaque, "Pagar"/"Receber" na linha com baixa total ou parcial, e estorno na
+linha da baixa (RN-26, RN-28). Os títulos nascem só nas operações."""
 
 from __future__ import annotations
 
 from datetime import date
 
-import pandas as pd
 import streamlit as st
 
 from core.auth import usuario_atual
-from pages._ui import executar, formatar_data, formatar_moeda, mostrar_aviso, selecionar_opcao, tabela_simples
+from pages._ui import executar, formatar_data, formatar_moeda, mostrar_aviso, selecionar_opcao, tabela_com_acoes
 from services import financeiro as svc
 from services.permissoes import pode_editar
 
@@ -45,8 +45,8 @@ def tela(tipo: str) -> None:
         c1, c2 = st.columns(2)
         valor = c1.number_input("Valor (R$) *", min_value=0.01, max_value=float(titulo["saldo"]),
                                 value=float(titulo["saldo"]), step=100.0, format="%.2f", key=f"{p}b_valor")
-        conta = c2.selectbox("Conta financeira *", list(contas), format_func=contas.get, index=None,
-                             placeholder="Selecione", key=f"{p}b_conta")
+        conta = c2.selectbox("Conta financeira *", list(contas), format_func=contas.get,
+                             index=0 if len(contas) == 1 else None, placeholder="Selecione", key=f"{p}b_conta")
         dia = st.date_input("Data", value=date.today(), min_value=titulo["data_operacao"], max_value=date.today(),
                             format="DD/MM/YYYY", key=f"{p}b_data")
         if st.button(t["acao"], type="primary", icon=":material/check:", key=f"{p}b_salvar"):
@@ -64,19 +64,26 @@ def tela(tipo: str) -> None:
             if executar(lambda: svc.estornar_baixa(baixa["id"], motivo, usuario, dia), "Baixa estornada."):
                 st.rerun()
 
+    def limpar(prefixo: str) -> None:
+        for chave in [k for k in st.session_state if str(k).startswith(prefixo)]:
+            del st.session_state[chave]
+
     mostrar_aviso()
     st.title(t["titulo"])
     with st.container(horizontal=True, vertical_alignment="bottom"):
         busca = st.text_input("Buscar", key=f"{p}_busca", placeholder=f"{t['Pessoa']} ou descrição")
-        status = selecionar_opcao("Status", {"": "Todos", **svc.STATUS_TITULO}, st.session_state.get(f"{p}_status"),
-                                  f"{p}_status")
+        status = selecionar_opcao("Status", {"em_aberto": "Em aberto (abertas e vencidas)", "": "Todos",
+                                             **svc.STATUS_TITULO},
+                                  st.session_state.get(f"{p}_status", "em_aberto"), f"{p}_status")
         origem = selecionar_opcao("Origem", {"": "Todas", **t["origens"]}, st.session_state.get(f"{p}_origem"),
                                   f"{p}_origem")
         de = st.date_input("Vence de", value=None, format="DD/MM/YYYY", key=f"{p}_de")
         ate = st.date_input("Vence até", value=None, format="DD/MM/YYYY", key=f"{p}_ate")
 
     listar = svc.listar_contas_pagar if tipo == "pagar" else svc.listar_contas_receber
-    titulos = listar(busca, status or None, origem or None, de, ate)
+    titulos = listar(busca, None if status in ("", "em_aberto") else status, origem or None, de, ate)
+    if status == "em_aberto":
+        titulos = [x for x in titulos if x["status"] in ("aberta", "vencida")]
     abertos = [x for x in titulos if x["status"] in ("aberta", "vencida")]
     vencidos = [x for x in titulos if x["status"] == "vencida"]
     pago = "valor_pago" if tipo == "pagar" else "valor_recebido"
@@ -86,49 +93,47 @@ def tela(tipo: str) -> None:
     c3.metric("Baixado nos títulos listados", formatar_moeda(sum(x[pago] for x in titulos)), border=True)
 
     if not titulos:
-        st.info(f"Nenhum título encontrado. {t['vazio']}", icon=":material/info:")
+        st.info(f"Nenhum título encontrado. {t['vazio']}"
+                + (" Os já quitados aparecem com o status \"Todos\"." if status == "em_aberto" else ""),
+                icon=":material/info:")
         return
-    tabela = pd.DataFrame([{
-        "Vencimento": formatar_data(x["vencimento"]),
-        t["Pessoa"]: x[t["pessoa"]],
-        "Descrição": x["descricao"],
-        "Origem": t["origens"][x["origem"]],
-        "Valor": formatar_moeda(x["valor"]),
-        "Baixado": formatar_moeda(x[pago]),
-        "Saldo": formatar_moeda(x["saldo"]),
-        "Status": svc.STATUS_TITULO[x["status"]],
-    } for x in titulos])
-    destaque = tabela.style.apply(
-        lambda linha: ["color: #b42318; font-weight: 600" if linha["Status"] == "Vencida" else ""] * len(linha),
-        axis=1)
-    evento = st.dataframe(destaque, hide_index=True, on_select="rerun", selection_mode="single-row",
-                          key=f"{p}_tabela", alt=f"{t['titulo']} com vencimento, valor, saldo e status")
-    st.caption("Vencidas aparecem em vermelho. Selecione um título para baixar ou ver as baixas.")
-    if not (evento.selection.rows and evento.selection.rows[0] < len(titulos)):
+    acao = {"aberta": f":material/payments: {t['acao']}", "vencida": f":material/payments: {t['acao']}"}
+    indice, clicado, _ = tabela_com_acoes(
+        [{"Vencimento": formatar_data(x["vencimento"]), t["Pessoa"]: x[t["pessoa"]], "Descrição": x["descricao"],
+          "Origem": t["origens"][x["origem"]], "Valor": formatar_moeda(x["valor"]), "Baixado": formatar_moeda(x[pago]),
+          "Saldo": formatar_moeda(x["saldo"]), "Status": svc.STATUS_TITULO[x["status"]]} for x in titulos],
+        [acao.get(x["status"]) if edita else None for x in titulos],
+        p, f"{t['titulo']} com vencimento, valor, saldo e status", selecionavel=True,
+        estilo=lambda df: df.style.apply(
+            lambda linha: ["color: #b42318; font-weight: 600" if linha["Status"] == "Vencida" else ""] * len(linha),
+            axis=1))
+    st.caption(f"Vencidas aparecem em vermelho. \"{t['acao']}\" na linha registra a baixa (total ou parcial); "
+               "marcar a linha mostra as baixas do título.")
+    if clicado is not None:
+        limpar(f"{p}b_")
+        dialogo_baixa(titulos[clicado])
+    if indice is None:
         return
-    titulo = titulos[evento.selection.rows[0]]
+    titulo = titulos[indice]
 
     with st.container(border=True):
         st.subheader(f"{titulo[t['pessoa']]}: {titulo['descricao']}")
         baixas = svc.baixas_do_titulo(tipo, titulo["id"])
-        estornaveis = [b for b in baixas if b["estorno_de"] is None and not b["estornada"]]
-        if edita:
-            with st.container(horizontal=True):
-                if st.button(t["acao"], icon=":material/payments:", type="primary", key=f"{p}_baixar",
-                             disabled=titulo["status"] not in ("aberta", "vencida")):
-                    for chave in [k for k in st.session_state if str(k).startswith(f"{p}b_")]:
-                        del st.session_state[chave]
-                    dialogo_baixa(titulo)
-                escolha = st.selectbox(
-                    "Baixa a estornar", estornaveis, index=None, placeholder="Escolha uma baixa",
-                    format_func=lambda b: f"{formatar_data(b['data_operacao'])} - {formatar_moeda(b['valor'])}",
-                    key=f"{p}_baixa_escolhida", label_visibility="collapsed", disabled=not estornaveis)
-                if st.button("Estornar baixa", icon=":material/undo:", key=f"{p}_estornar", disabled=escolha is None):
-                    for chave in [k for k in st.session_state if str(k).startswith(f"{p}e_")]:
-                        del st.session_state[chave]
-                    dialogo_estorno(escolha)
-        tabela_simples([{"Data": formatar_data(b["data_operacao"]), "Conta": b["conta"],
-                         "Valor": formatar_moeda(-b["valor"] if b["estorno_de"] else b["valor"]),
-                         "Tipo": "Estorno" if b["estorno_de"] else ("Baixa estornada" if b["estornada"] else "Baixa"),
-                         "Motivo": b["motivo"] or "", "Usuário": b["usuario_email"]} for b in baixas],
-                       f"Baixas do título de {titulo[t['pessoa']]}")
+        if edita and titulo["status"] in ("aberta", "vencida"):
+            if st.button(t["acao"], icon=":material/payments:", type="primary", key=f"{p}_baixar"):
+                limpar(f"{p}b_")
+                dialogo_baixa(titulo)
+        if not baixas:
+            st.caption("Nenhuma baixa registrada neste título.")
+            return
+        estornavel = [edita and b["estorno_de"] is None and not b["estornada"] for b in baixas]
+        _, estorno, _ = tabela_com_acoes(
+            [{"Data": formatar_data(b["data_operacao"]), "Conta": b["conta"],
+              "Valor": formatar_moeda(-b["valor"] if b["estorno_de"] else b["valor"]),
+              "Tipo": "Estorno" if b["estorno_de"] else ("Baixa estornada" if b["estornada"] else "Baixa"),
+              "Motivo": b["motivo"] or "", "Usuário": b["usuario_email"]} for b in baixas],
+            [":material/undo: Estornar" if e else None for e in estornavel],
+            f"{p}_baixas", f"Baixas do título de {titulo[t['pessoa']]}")
+        if estorno is not None:
+            limpar(f"{p}e_")
+            dialogo_estorno(baixas[estorno])

@@ -206,75 +206,96 @@ def _exigir_ficha_troca(conn: psycopg.Connection, veiculo_id: int, venda_id: int
     return veiculo
 
 
-def salvar_orcamento(id_: int | None, dados: dict, usuario_email: str) -> int:
-    """Cria ou edita um orçamento: reserva os veículos novos, libera os retirados e troca os
-    pagamentos (menos o sinal, que já está no caixa)."""
-    usuario = exigir_usuario(usuario_email)
+def _validar(dados: dict, validade_padrao: int | None = None) -> tuple[date, int, list[dict], list[dict]]:
     dia = data_operacao(dados.get("data_operacao"))
-    validade = inteiro(dados.get("validade_dias"), "Validade (dias)")
+    bruto = dados.get("validade_dias") if dados.get("validade_dias") not in (None, "") else validade_padrao
+    validade = inteiro(bruto, "Validade (dias)")
     if validade > 60:
         raise RegraNegocioError("A validade do orçamento é de no máximo 60 dias.")
     itens = validar_itens(dados.get("itens") or [])
     if not itens:
         raise RegraNegocioError("Inclua pelo menos um veículo ou acessório.")
-    pagamentos = validar_pagamentos(dados.get("pagamentos") or [])
+    return dia, validade, itens, validar_pagamentos(dados.get("pagamentos") or [])
 
+
+def salvar_orcamento(id_: int | None, dados: dict, usuario_email: str) -> int:
+    """Cria ou edita um orçamento: reserva os veículos novos, libera os retirados e troca os
+    pagamentos (menos o sinal, que já está no caixa)."""
+    usuario = exigir_usuario(usuario_email)
+    dia, validade, itens, pagamentos = _validar(dados)
     with erros_do_banco(), transacao() as conn:
-        _liberar_vencidas(conn, usuario)
-        anteriores: set[int] = set()
-        if id_ is not None:
-            atual = repo.travar(conn, id_)
-            if atual is None:
-                raise RegraNegocioError("Venda não encontrada.")
-            if atual["status"] != "orcamento":
-                raise RegraNegocioError("Só orçamentos podem ser editados.")
-            if atual["valido_ate"] < date.today():
-                raise RegraNegocioError("Orçamento vencido não pode ser editado: recuse e faça outro.")
-            anteriores = {i["veiculo_id"] for i in repo.itens(conn, id_) if i["veiculo_id"]}
-        cliente = _exigir_ativo(conn, "clientes", dados.get("cliente_id"), "cliente")
-        vendedor = _exigir_ativo(conn, "vendedores", dados.get("vendedor_id"), "vendedor")
-        cabecalho = {"cliente_id": cliente["id"], "vendedor_id": vendedor["id"], "data_operacao": dia,
-                     "validade_dias": validade, "observacoes": v.texto_opcional(dados.get("observacoes"))}
-        if id_ is None:
-            id_ = repo.inserir(conn, cabecalho, usuario)
-            repo.mudar_status(conn, id_, None, "orcamento", "Orçamento registrado", dia, usuario)
-        else:
-            repo.atualizar(conn, id_, cabecalho, usuario)
-
-        novos = {i["veiculo_id"] for i in itens if i["veiculo_id"]}
-        for veiculo_id in sorted(novos - anteriores):  # ordem fixa: evita deadlock entre reservas
-            veiculo = repo_veiculos.travar(conn, veiculo_id)
-            if veiculo is None or not veiculo["ativo"] or veiculo["status"] != "disponivel":
-                placa = veiculo["placa"] if veiculo else f"#{veiculo_id}"
-                raise RegraNegocioError(f"O veículo {placa} não está disponível para venda.")
-            repo_veiculos.mudar_status(conn, veiculo_id, "disponivel", "reservado", f"Orçamento #{id_}",
-                                       usuario, dia)
-        for veiculo_id in sorted(anteriores - novos):
-            veiculo = repo_veiculos.travar(conn, veiculo_id)
-            if veiculo["status"] == "reservado":
-                repo_veiculos.mudar_status(conn, veiculo_id, "reservado", "disponivel",
-                                           f"Retirado do orçamento #{id_}", usuario, date.today())
-        for item in itens:
-            if item["acessorio_id"]:
-                _exigir_ativo(conn, "acessorios", item["acessorio_id"], "acessório")
-
-        for p in pagamentos:
-            if p["forma"] == "troca":
-                if "veiculo_novo" in p:
-                    p["veiculo_id"] = veiculos._criar(conn, p.pop("veiculo_novo"), usuario,
-                                                      f"Cadastro na troca (orçamento #{id_})")
-                else:
-                    _exigir_ficha_troca(conn, p["veiculo_id"], id_)
-                if p["veiculo_id"] in novos:
-                    raise RegraNegocioError("O veículo da troca não pode ser um dos veículos vendidos.")
-
-        repo.substituir_itens(conn, id_, itens, usuario)
-        repo.substituir_pagamentos(conn, id_, pagamentos, usuario)
-        venda = repo.obter(conn, id_)
-        if venda["sinal"] > venda["total"]:
-            raise RegraNegocioError("O sinal já recebido é maior que o novo total do orçamento.")
+        id_ = _salvar(conn, id_, dados, dia, validade, itens, pagamentos, usuario)
         _liberar_vencidas(conn, usuario)  # orçamento retroativo já vencido (carga histórica) não segura o carro
         return id_
+
+
+def fechar(dados: dict, usuario_email: str) -> int:
+    """Venda direta (RN-17): grava e aprova numa única transação, sem passar por orçamento
+    aberto. Mesmas regras da aprovação: pagamentos fechando com o total, RN-34 e troca."""
+    usuario = exigir_usuario(usuario_email)
+    dia, validade, itens, pagamentos = _validar(dados, validade_padrao=1)
+    with erros_do_banco(), transacao() as conn:
+        id_ = _salvar(conn, None, dados, dia, validade, itens, pagamentos, usuario, "Venda direta")
+        _aprovar(conn, id_, usuario, dia)
+        return id_
+
+
+def _salvar(conn: psycopg.Connection, id_: int | None, dados: dict, dia: date, validade: int, itens: list[dict],
+            pagamentos: list[dict], usuario: str, motivo: str = "Orçamento registrado") -> int:
+    _liberar_vencidas(conn, usuario)
+    anteriores: set[int] = set()
+    if id_ is not None:
+        atual = repo.travar(conn, id_)
+        if atual is None:
+            raise RegraNegocioError("Venda não encontrada.")
+        if atual["status"] != "orcamento":
+            raise RegraNegocioError("Só orçamentos podem ser editados.")
+        if atual["valido_ate"] < date.today():
+            raise RegraNegocioError("Orçamento vencido não pode ser editado: recuse e faça outro.")
+        anteriores = {i["veiculo_id"] for i in repo.itens(conn, id_) if i["veiculo_id"]}
+    cliente = _exigir_ativo(conn, "clientes", dados.get("cliente_id"), "cliente")
+    vendedor = _exigir_ativo(conn, "vendedores", dados.get("vendedor_id"), "vendedor")
+    cabecalho = {"cliente_id": cliente["id"], "vendedor_id": vendedor["id"], "data_operacao": dia,
+                 "validade_dias": validade, "observacoes": v.texto_opcional(dados.get("observacoes"))}
+    if id_ is None:
+        id_ = repo.inserir(conn, cabecalho, usuario)
+        repo.mudar_status(conn, id_, None, "orcamento", motivo, dia, usuario)
+    else:
+        repo.atualizar(conn, id_, cabecalho, usuario)
+
+    novos = {i["veiculo_id"] for i in itens if i["veiculo_id"]}
+    for veiculo_id in sorted(novos - anteriores):  # ordem fixa: evita deadlock entre reservas
+        veiculo = repo_veiculos.travar(conn, veiculo_id)
+        if veiculo is None or not veiculo["ativo"] or veiculo["status"] != "disponivel":
+            placa = veiculo["placa"] if veiculo else f"#{veiculo_id}"
+            raise RegraNegocioError(f"O veículo {placa} não está disponível para venda.")
+        repo_veiculos.mudar_status(conn, veiculo_id, "disponivel", "reservado", f"Orçamento #{id_}",
+                                   usuario, dia)
+    for veiculo_id in sorted(anteriores - novos):
+        veiculo = repo_veiculos.travar(conn, veiculo_id)
+        if veiculo["status"] == "reservado":
+            repo_veiculos.mudar_status(conn, veiculo_id, "reservado", "disponivel",
+                                       f"Retirado do orçamento #{id_}", usuario, date.today())
+    for item in itens:
+        if item["acessorio_id"]:
+            _exigir_ativo(conn, "acessorios", item["acessorio_id"], "acessório")
+
+    for p in pagamentos:
+        if p["forma"] == "troca":
+            if "veiculo_novo" in p:
+                p["veiculo_id"] = veiculos._criar(conn, p.pop("veiculo_novo"), usuario,
+                                                  f"Cadastro na troca (orçamento #{id_})")
+            else:
+                _exigir_ficha_troca(conn, p["veiculo_id"], id_)
+            if p["veiculo_id"] in novos:
+                raise RegraNegocioError("O veículo da troca não pode ser um dos veículos vendidos.")
+
+    repo.substituir_itens(conn, id_, itens, usuario)
+    repo.substituir_pagamentos(conn, id_, pagamentos, usuario)
+    venda = repo.obter(conn, id_)
+    if venda["sinal"] > venda["total"]:
+        raise RegraNegocioError("O sinal já recebido é maior que o novo total do orçamento.")
+    return id_
 
 
 def registrar_sinal(id_: int, dados: dict, usuario_email: str) -> int:
@@ -348,94 +369,98 @@ def aprovar(id_: int, usuario_email: str, data: date | str | None = None) -> Non
     troca, caixa, contas a receber, receita de retorno e devolução do excedente da troca."""
     usuario = exigir_usuario(usuario_email)
     with erros_do_banco(), transacao() as conn:
-        atual = repo.travar(conn, id_)
-        if atual is None:
-            raise RegraNegocioError("Venda não encontrada.")
-        if atual["status"] != "orcamento":
-            raise RegraNegocioError(f"Só orçamentos podem ser aprovados (status: {STATUS[atual['status']]}).")
-        venda = repo.obter(conn, id_)
-        dia = data_operacao(data, minima=venda["data_operacao"])
-        if dia > venda["valido_ate"]:
-            raise RegraNegocioError(f"O orçamento venceu em {venda['valido_ate']:%d/%m/%Y} e não pode ser aprovado.")
-        itens, pagamentos = repo.itens(conn, id_), repo.pagamentos(conn, id_)
-        valores = resumo_valores(itens, pagamentos)
-        if not valores["fecha"]:
-            if valores["falta"] > 0:
-                raise RegraNegocioError(f"Faltam R$ {valores['falta']} para os pagamentos fecharem com o total "
-                                        f"(R$ {valores['total']}).")
-            raise RegraNegocioError("Os pagamentos passam do total, e o excedente só é aceito até o valor da troca.")
+        _aprovar(conn, id_, usuario, data)
 
-        vendidos = [i for i in itens if i["veiculo_id"]]
-        for item in vendidos:
-            veiculo = repo_veiculos.travar(conn, item["veiculo_id"])
-            if (not veiculo["ativo"] or veiculo["status"] != "reservado"
-                    or repo.reservado_por_outro(conn, item["veiculo_id"], id_)):
-                raise RegraNegocioError(f"O veículo {veiculo['placa']} não está mais reservado para este orçamento.")
-        abaixo = [i["placa"] for i in vendidos if i["preco_unitario"] < i["custo_veiculo"]]
-        if abaixo and _perfil(conn, usuario) != "admin":  # RN-34
-            raise RegraNegocioError(f"Venda abaixo do custo total ({', '.join(abaixo)}): só um administrador "
-                                    "pode aprovar.")
-        cliente = cadastros.obter(conn, "clientes", venda["cliente_id"])
-        descricao = f"Venda #{id_} ({cliente['nome']})"
 
-        for item in vendidos:
-            estoque._saida_veiculo(conn, item["veiculo_id"], max(item["custo_aquisicao"], Decimal("0")),
-                                   origem="venda", documento_id=id_,
-                                   descricao=f"Venda #{id_}: {item['veiculo']} {item['placa']}", data=dia,
-                                   usuario=usuario)
-            repo_veiculos.mudar_status(conn, item["veiculo_id"], "reservado", "vendido", f"Venda #{id_} aprovada",
-                                       usuario, dia)
-        for item in itens:
-            if item["acessorio_id"]:  # saldo insuficiente: o banco recusa e nada é gravado
-                estoque._saida_acessorio(conn, item["acessorio_id"], item["quantidade"], origem="venda",
-                                         documento_id=id_, descricao=f"Venda #{id_}: {item['codigo']}",
-                                         data=dia, usuario=usuario)
+def _aprovar(conn: psycopg.Connection, id_: int, usuario: str, data: date | str | None) -> None:
+    atual = repo.travar(conn, id_)
+    if atual is None:
+        raise RegraNegocioError("Venda não encontrada.")
+    if atual["status"] != "orcamento":
+        raise RegraNegocioError(f"Só orçamentos podem ser aprovados (status: {STATUS[atual['status']]}).")
+    venda = repo.obter(conn, id_)
+    dia = data_operacao(data, minima=venda["data_operacao"])
+    if dia > venda["valido_ate"]:
+        raise RegraNegocioError(f"O orçamento venceu em {venda['valido_ate']:%d/%m/%Y} e não pode ser aprovado.")
+    itens, pagamentos = repo.itens(conn, id_), repo.pagamentos(conn, id_)
+    valores = resumo_valores(itens, pagamentos)
+    if not valores["fecha"]:
+        if valores["falta"] > 0:
+            raise RegraNegocioError(f"Faltam R$ {valores['falta']} para os pagamentos fecharem com o total "
+                                    f"(R$ {valores['total']}).")
+        raise RegraNegocioError("Os pagamentos passam do total, e o excedente só é aceito até o valor da troca.")
 
-        for p in pagamentos:
-            forma = p["forma"]
-            if p["sinal"]:
-                continue  # já entrou no caixa quando foi registrado
-            if forma in A_VISTA:
-                financeiro._lancar(conn, conta_id=p["conta_financeira_id"], tipo="entrada", valor=p["valor"],
-                                   origem="venda", documento_id=id_, descricao=f"{descricao}, {FORMAS[forma]}",
-                                   data=dia, usuario=usuario)
-            elif forma == "cartao":
+    vendidos = [i for i in itens if i["veiculo_id"]]
+    for item in vendidos:
+        veiculo = repo_veiculos.travar(conn, item["veiculo_id"])
+        if (not veiculo["ativo"] or veiculo["status"] != "reservado"
+                or repo.reservado_por_outro(conn, item["veiculo_id"], id_)):
+            raise RegraNegocioError(f"O veículo {veiculo['placa']} não está mais reservado para este orçamento.")
+    abaixo = [i["placa"] for i in vendidos if i["preco_unitario"] < i["custo_veiculo"]]
+    if abaixo and _perfil(conn, usuario) != "admin":  # RN-34
+        raise RegraNegocioError(f"Venda abaixo do custo total ({', '.join(abaixo)}): só um administrador "
+                                "pode aprovar.")
+    cliente = cadastros.obter(conn, "clientes", venda["cliente_id"])
+    descricao = f"Venda #{id_} ({cliente['nome']})"
+
+    for item in vendidos:
+        estoque._saida_veiculo(conn, item["veiculo_id"], max(item["custo_aquisicao"], Decimal("0")),
+                               origem="venda", documento_id=id_,
+                               descricao=f"Venda #{id_}: {item['veiculo']} {item['placa']}", data=dia,
+                               usuario=usuario)
+        repo_veiculos.mudar_status(conn, item["veiculo_id"], "reservado", "vendido", f"Venda #{id_} aprovada",
+                                   usuario, dia)
+    for item in itens:
+        if item["acessorio_id"]:  # saldo insuficiente: o banco recusa e nada é gravado
+            estoque._saida_acessorio(conn, item["acessorio_id"], item["quantidade"], origem="venda",
+                                     documento_id=id_, descricao=f"Venda #{id_}: {item['codigo']}",
+                                     data=dia, usuario=usuario)
+
+    for p in pagamentos:
+        forma = p["forma"]
+        if p["sinal"]:
+            continue  # já entrou no caixa quando foi registrado
+        if forma in A_VISTA:
+            financeiro._lancar(conn, conta_id=p["conta_financeira_id"], tipo="entrada", valor=p["valor"],
+                               origem="venda", documento_id=id_, descricao=f"{descricao}, {FORMAS[forma]}",
+                               data=dia, usuario=usuario)
+        elif forma == "cartao":
+            financeiro._gerar_contas_receber(
+                conn, cliente_id=None, fornecedor_id=None, devedor=OPERADORA_CARTAO,
+                descricao=f"{descricao}, cartão", origem="venda_cartao", documento_id=id_, valor=p["valor"],
+                parcelas=p["parcelas"], primeiro_vencimento=p["primeiro_vencimento"], data=dia, usuario=usuario)
+        elif forma == "parcelado":
+            financeiro._gerar_contas_receber(
+                conn, cliente_id=cliente["id"], fornecedor_id=None, devedor=cliente["nome"],
+                descricao=f"{descricao}, parcelado", origem="venda_parcelado", documento_id=id_,
+                valor=p["valor"], parcelas=p["parcelas"], primeiro_vencimento=p["primeiro_vencimento"],
+                data=dia, usuario=usuario)
+        elif forma == "financiamento":
+            financeira = cadastros.obter(conn, "fornecedores", p["fornecedor_id"])
+            if financeira is None or not financeira["ativo"] or financeira["tipo"] != "financeira":
+                raise RegraNegocioError("O financiamento precisa de uma financeira ativa.")
+            comum = {"cliente_id": None, "fornecedor_id": financeira["id"], "devedor": financeira["nome"],
+                     "documento_id": id_, "parcelas": 1, "primeiro_vencimento": p["primeiro_vencimento"],
+                     "data": dia, "usuario": usuario}
+            financeiro._gerar_contas_receber(conn, descricao=f"{descricao}, valor financiado",
+                                             origem="venda_financiamento", valor=p["valor"], **comum)
+            retorno = retorno_financiamento(p["valor"], p["percentual_retorno"])
+            if retorno > 0:
                 financeiro._gerar_contas_receber(
-                    conn, cliente_id=None, fornecedor_id=None, devedor=OPERADORA_CARTAO,
-                    descricao=f"{descricao}, cartão", origem="venda_cartao", documento_id=id_, valor=p["valor"],
-                    parcelas=p["parcelas"], primeiro_vencimento=p["primeiro_vencimento"], data=dia, usuario=usuario)
-            elif forma == "parcelado":
-                financeiro._gerar_contas_receber(
-                    conn, cliente_id=cliente["id"], fornecedor_id=None, devedor=cliente["nome"],
-                    descricao=f"{descricao}, parcelado", origem="venda_parcelado", documento_id=id_,
-                    valor=p["valor"], parcelas=p["parcelas"], primeiro_vencimento=p["primeiro_vencimento"],
-                    data=dia, usuario=usuario)
-            elif forma == "financiamento":
-                financeira = cadastros.obter(conn, "fornecedores", p["fornecedor_id"])
-                if financeira is None or not financeira["ativo"] or financeira["tipo"] != "financeira":
-                    raise RegraNegocioError("O financiamento precisa de uma financeira ativa.")
-                comum = {"cliente_id": None, "fornecedor_id": financeira["id"], "devedor": financeira["nome"],
-                         "documento_id": id_, "parcelas": 1, "primeiro_vencimento": p["primeiro_vencimento"],
-                         "data": dia, "usuario": usuario}
-                financeiro._gerar_contas_receber(conn, descricao=f"{descricao}, valor financiado",
-                                                 origem="venda_financiamento", valor=p["valor"], **comum)
-                retorno = retorno_financiamento(p["valor"], p["percentual_retorno"])
-                if retorno > 0:
-                    financeiro._gerar_contas_receber(
-                        conn, descricao=f"{descricao}, retorno de {p['percentual_retorno']}%",
-                        origem="retorno_financiamento", valor=retorno, **comum)
-            else:  # troca (RN-21)
-                usado = _exigir_ficha_troca(conn, p["veiculo_id"], id_)
-                estoque._entrada(conn, veiculo_id=usado["id"], quantidade=1, custo_unitario=p["valor"],
-                                 origem="troca", documento_id=id_,
-                                 descricao=f"Troca na venda #{id_}: {p['veiculo_troca']} {usado['placa']}",
-                                 data_operacao=dia, usuario_email=usuario)
-                repo_veiculos.mudar_status(conn, usado["id"], "cadastrado", "em_preparacao",
-                                           f"Recebido na troca (venda #{id_})", usuario, dia)
+                    conn, descricao=f"{descricao}, retorno de {p['percentual_retorno']}%",
+                    origem="retorno_financiamento", valor=retorno, **comum)
+        else:  # troca (RN-21)
+            usado = _exigir_ficha_troca(conn, p["veiculo_id"], id_)
+            estoque._entrada(conn, veiculo_id=usado["id"], quantidade=1, custo_unitario=p["valor"],
+                             origem="troca", documento_id=id_,
+                             descricao=f"Troca na venda #{id_}: {p['veiculo_troca']} {usado['placa']}",
+                             data_operacao=dia, usuario_email=usuario)
+            repo_veiculos.mudar_status(conn, usado["id"], "cadastrado", "em_preparacao",
+                                       f"Recebido na troca (venda #{id_})", usuario, dia)
 
-        _devolver_ao_cliente(conn, venda, valores["devolucao"], f"excedente da troca na venda #{id_}", dia, usuario)
-        repo.definir_data_venda(conn, id_, dia, usuario)
-        repo.mudar_status(conn, id_, "orcamento", "aprovada", None, dia, usuario)
+    _devolver_ao_cliente(conn, venda, valores["devolucao"], f"excedente da troca na venda #{id_}", dia, usuario)
+    repo.definir_data_venda(conn, id_, dia, usuario)
+    repo.mudar_status(conn, id_, "orcamento", "aprovada", None, dia, usuario)
 
 
 # ---------------------------------------------------------------- cancelamento (RN-24)

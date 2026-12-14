@@ -1,8 +1,9 @@
 """Compras de veículos e de acessórios (RN-04 a 08, RN-15, RN-16).
 
-Rascunho é editável; a aprovação gera, numa única transação, os efeitos em Estoque
+A compra é registrada já aprovada: numa única transação, gera os efeitos em Estoque
 (entrada no livro-razão, veículo em_preparacao) e no Financeiro (saída de caixa ou
-contas a pagar, débitos descontados). O cancelamento nunca apaga: gera estornos."""
+contas a pagar, débitos descontados). O cancelamento nunca apaga: gera estornos.
+Os status rascunho e recusada só existem em compras antigas."""
 
 from __future__ import annotations
 
@@ -128,7 +129,7 @@ def detalhe(id_: int) -> dict:
         }
 
 
-# ---------------------------------------------------------------- rascunho
+# ---------------------------------------------------------------- registro
 
 
 def _exigir_fornecedor(conn: psycopg.Connection, fornecedor_id, tipo: str) -> dict:
@@ -149,78 +150,118 @@ def _exigir_ficha_cadastrada(conn: psycopg.Connection, veiculo_id: int) -> dict:
     return veiculo
 
 
-def salvar_rascunho(id_: int | None, dados: dict, usuario_email: str) -> int:
-    """Cria ou edita uma compra em rascunho. Para veículo, `veiculo_id` aponta uma ficha
-    'cadastrado' ou `veiculo_novo` traz os dados da ficha, criada na mesma transação."""
-    usuario = exigir_usuario(usuario_email)
+def _validar(dados: dict) -> dict:
+    """Validação sem banco: erro de preenchimento aparece antes de abrir a transação."""
     tipo = v.opcao(dados.get("tipo"), TIPOS, "Tipo de compra")
-    dia = data_operacao(dados.get("data_operacao"))
-    pagamentos = validar_pagamentos(dados.get("pagamentos") or [])
+    validos = {"tipo": tipo, "dia": data_operacao(dados.get("data_operacao")),
+               "pagamentos": validar_pagamentos(dados.get("pagamentos") or []),
+               "valor_veiculo": None, "debitos": [], "itens": []}
     if tipo == "veiculo":
-        valor_veiculo = v.preco(dados.get("valor_veiculo"))
-        debitos, itens = validar_debitos(dados.get("debitos") or []), []
+        validos["valor_veiculo"] = v.preco(dados.get("valor_veiculo"))
+        validos["debitos"] = validar_debitos(dados.get("debitos") or [])
         if not dados.get("veiculo_novo") and not dados.get("veiculo_id"):
             raise RegraNegocioError("Escolha o veículo ou cadastre um novo.")
         if dados.get("veiculo_novo"):
-            veiculos.validar(dados["veiculo_novo"])  # erro de ficha antes de abrir a transação
+            veiculos.validar(dados["veiculo_novo"])
     else:
-        valor_veiculo, debitos = None, []
-        itens = validar_itens(dados.get("itens") or [])
-        if not itens:
+        validos["itens"] = validar_itens(dados.get("itens") or [])
+        if not validos["itens"]:
             raise RegraNegocioError("Inclua pelo menos um item.")
+    if not validos["pagamentos"]:
+        raise RegraNegocioError("Informe a forma de pagamento.")
+    return validos
 
+
+def registrar(dados: dict, usuario_email: str) -> int:
+    """Registra a compra já aprovada (RN-04 e RN-07), numa única transação: ficha nova do
+    veículo (se for o caso), compra, entrada no estoque, caixa ou contas a pagar e débitos.
+    Para veículo, `veiculo_id` aponta uma ficha 'cadastrado' ou `veiculo_novo` traz a ficha."""
+    usuario = exigir_usuario(usuario_email)
+    validos = _validar(dados)
+    tipo, dia = validos["tipo"], validos["dia"]
     with erros_do_banco(), transacao() as conn:
-        if id_ is not None:
-            atual = repo.travar(conn, id_)
-            if atual is None:
-                raise RegraNegocioError("Compra não encontrada.")
-            if atual["status"] != "rascunho":
-                raise RegraNegocioError("Só compras em rascunho podem ser editadas.")
-            if atual["tipo"] != tipo:
-                raise RegraNegocioError("O tipo da compra não pode ser alterado.")
         _exigir_fornecedor(conn, dados.get("fornecedor_id"), tipo)
-
         veiculo_id = None
         if tipo == "veiculo":
             if dados.get("veiculo_novo"):
                 veiculo_id = veiculos._criar(conn, dados["veiculo_novo"], usuario, "Cadastro na compra")
             else:
                 veiculo_id = int(dados["veiculo_id"])
-                if id_ is None or veiculo_id != atual["veiculo_id"]:
-                    _exigir_ficha_cadastrada(conn, veiculo_id)
-        for item in itens:
+                _exigir_ficha_cadastrada(conn, veiculo_id)
+        for item in validos["itens"]:
             acessorio = cadastros.obter(conn, "acessorios", item["acessorio_id"])
             if acessorio is None or not acessorio["ativo"]:
                 raise RegraNegocioError("Os itens precisam ser acessórios ativos.")
 
-        cabecalho = {"tipo": tipo, "fornecedor_id": int(dados["fornecedor_id"]), "veiculo_id": veiculo_id,
-                     "valor_veiculo": valor_veiculo, "data_operacao": dia,
-                     "observacoes": v.texto_opcional(dados.get("observacoes"))}
-        if id_ is None:
-            id_ = repo.inserir(conn, cabecalho, usuario)
-            repo.mudar_status(conn, id_, None, "rascunho", "Compra registrada", dia, usuario)
-        else:
-            repo.atualizar(conn, id_, cabecalho, usuario)
-        repo.substituir_linhas(conn, id_, "compra_pagamentos", pagamentos, usuario)
-        repo.substituir_linhas(conn, id_, "compra_debitos", debitos, usuario)
-        repo.substituir_linhas(conn, id_, "compra_itens", itens, usuario)
+        id_ = repo.inserir(conn, {"tipo": tipo, "fornecedor_id": int(dados["fornecedor_id"]),
+                                  "veiculo_id": veiculo_id, "valor_veiculo": validos["valor_veiculo"],
+                                  "data_operacao": dia, "status": "aprovada",
+                                  "observacoes": v.texto_opcional(dados.get("observacoes"))}, usuario)
+        repo.mudar_status(conn, id_, None, "aprovada", "Compra registrada", dia, usuario)
+        repo.substituir_linhas(conn, id_, "compra_pagamentos", validos["pagamentos"], usuario)
+        repo.substituir_linhas(conn, id_, "compra_debitos", validos["debitos"], usuario)
+        repo.substituir_linhas(conn, id_, "compra_itens", validos["itens"], usuario)
+        _efeitos(conn, id_, usuario)
         return id_
 
 
-def recusar(id_: int, motivo: str | None, usuario_email: str) -> None:
-    usuario = exigir_usuario(usuario_email)
-    with erros_do_banco(), transacao() as conn:
-        compra = repo.travar(conn, id_)
-        if compra is None or compra["status"] != "rascunho":
-            raise RegraNegocioError("Só compras em rascunho podem ser recusadas.")
-        repo.mudar_status(conn, id_, "rascunho", "recusada", v.texto_opcional(motivo), date.today(), usuario)
+# ---------------------------------------------------------------- efeitos da compra (RN-07)
 
 
-# ---------------------------------------------------------------- aprovação (RN-07)
+def _efeitos(conn: psycopg.Connection, id_: int, usuario: str) -> None:
+    """Estoque, veículo em_preparacao e financeiro. Roda dentro da transação de quem chama."""
+    compra = repo.obter(conn, id_)
+    fornecedor = _exigir_fornecedor(conn, compra["fornecedor_id"], compra["tipo"])
+    pagamentos, debitos = repo.pagamentos(conn, id_), repo.debitos(conn, id_)
+    valores = resumo_valores(compra["valor_bruto"], debitos, pagamentos)
+    if valores["liquido"] < 0:
+        raise RegraNegocioError("Os débitos descontados são maiores que o valor da compra.")
+    if valores["falta"] != 0:
+        raise RegraNegocioError(
+            f"A soma dos pagamentos (R$ {valores['pago']}) precisa fechar com o valor líquido "
+            f"(R$ {valores['liquido']}).")
+    dia = compra["data_operacao"]
+    origem = ORIGEM_ESTOQUE[compra["tipo"]]
+
+    if compra["tipo"] == "veiculo":
+        _exigir_ficha_cadastrada(conn, compra["veiculo_id"])
+        descricao = f"Compra #{id_}: {compra['veiculo']} {compra['placa']}"
+        estoque._entrada(conn, veiculo_id=compra["veiculo_id"], quantidade=1,
+                         custo_unitario=compra["valor_veiculo"], origem=origem, documento_id=id_,
+                         descricao=descricao, data_operacao=dia, usuario_email=usuario)
+        repo_veiculos.mudar_status(conn, compra["veiculo_id"], "cadastrado", "em_preparacao",
+                                   f"Compra #{id_} aprovada", usuario, dia)
+    else:
+        descricao = f"Compra #{id_}: acessórios de {fornecedor['nome']}"
+        for item in repo.itens(conn, id_):
+            estoque._entrada(conn, acessorio_id=item["acessorio_id"], quantidade=item["quantidade"],
+                             custo_unitario=item["custo_unitario"], origem=origem, documento_id=id_,
+                             descricao=f"Compra #{id_}: {item['codigo']} - {item['nome']}",
+                             data_operacao=dia, usuario_email=usuario)
+
+    for p in pagamentos:
+        if p["forma"] == "parcelado":
+            financeiro._gerar_contas_pagar(
+                conn, fornecedor_id=fornecedor["id"], favorecido=fornecedor["nome"], descricao=descricao,
+                origem=ORIGEM_PAGAR[compra["tipo"]], documento_id=id_, valor=p["valor"],
+                parcelas=p["parcelas"], primeiro_vencimento=p["primeiro_vencimento"], data=dia, usuario=usuario)
+        else:
+            financeiro._lancar(conn, conta_id=p["conta_financeira_id"], tipo="saida", valor=p["valor"],
+                               origem="compra", documento_id=id_,
+                               descricao=f"{descricao} ({FORMAS[p['forma']]})", data=dia, usuario=usuario)
+
+    for d in debitos:  # RN-06: só os descontados viram conta a pagar ao credor
+        if d["descontado"]:
+            financeiro._gerar_contas_pagar(
+                conn, fornecedor_id=None, favorecido=d["credor"],
+                descricao=f"{TIPOS_DEBITO[d['tipo']]} do veículo {compra['placa']} (compra #{id_})",
+                origem="debito_veiculo", documento_id=id_, valor=d["valor"], parcelas=1,
+                primeiro_vencimento=d["vencimento"] or dia, data=dia, usuario=usuario)
 
 
 def aprovar(id_: int, usuario_email: str) -> None:
-    """Numa única transação: estoque, veículo em_preparacao, financeiro e histórico."""
+    """Aprova uma compra antiga ainda em rascunho (antes de a compra passar a ser registrada
+    já aprovada). Usado por scripts/aprovar_rascunhos.py; as telas não criam rascunhos."""
     usuario = exigir_usuario(usuario_email)
     with erros_do_banco(), transacao() as conn:
         if repo.travar(conn, id_) is None:
@@ -228,54 +269,8 @@ def aprovar(id_: int, usuario_email: str) -> None:
         compra = repo.obter(conn, id_)
         if compra["status"] != "rascunho":
             raise RegraNegocioError(f"Só compras em rascunho podem ser aprovadas (status: {STATUS[compra['status']]}).")
-        fornecedor = _exigir_fornecedor(conn, compra["fornecedor_id"], compra["tipo"])
-        pagamentos, debitos = repo.pagamentos(conn, id_), repo.debitos(conn, id_)
-        valores = resumo_valores(compra["valor_bruto"], debitos, pagamentos)
-        if valores["liquido"] < 0:
-            raise RegraNegocioError("Os débitos descontados são maiores que o valor da compra.")
-        if valores["falta"] != 0:
-            raise RegraNegocioError(
-                f"A soma dos pagamentos (R$ {valores['pago']}) precisa fechar com o valor líquido "
-                f"(R$ {valores['liquido']}).")
-        dia = compra["data_operacao"]
-        origem = ORIGEM_ESTOQUE[compra["tipo"]]
-
-        if compra["tipo"] == "veiculo":
-            _exigir_ficha_cadastrada(conn, compra["veiculo_id"])
-            descricao = f"Compra #{id_}: {compra['veiculo']} {compra['placa']}"
-            estoque._entrada(conn, veiculo_id=compra["veiculo_id"], quantidade=1,
-                             custo_unitario=compra["valor_veiculo"], origem=origem, documento_id=id_,
-                             descricao=descricao, data_operacao=dia, usuario_email=usuario)
-            repo_veiculos.mudar_status(conn, compra["veiculo_id"], "cadastrado", "em_preparacao",
-                                       f"Compra #{id_} aprovada", usuario, dia)
-        else:
-            descricao = f"Compra #{id_}: acessórios de {fornecedor['nome']}"
-            for item in repo.itens(conn, id_):
-                estoque._entrada(conn, acessorio_id=item["acessorio_id"], quantidade=item["quantidade"],
-                                 custo_unitario=item["custo_unitario"], origem=origem, documento_id=id_,
-                                 descricao=f"Compra #{id_}: {item['codigo']} - {item['nome']}",
-                                 data_operacao=dia, usuario_email=usuario)
-
-        for p in pagamentos:
-            if p["forma"] == "parcelado":
-                financeiro._gerar_contas_pagar(
-                    conn, fornecedor_id=fornecedor["id"], favorecido=fornecedor["nome"], descricao=descricao,
-                    origem=ORIGEM_PAGAR[compra["tipo"]], documento_id=id_, valor=p["valor"],
-                    parcelas=p["parcelas"], primeiro_vencimento=p["primeiro_vencimento"], data=dia, usuario=usuario)
-            else:
-                financeiro._lancar(conn, conta_id=p["conta_financeira_id"], tipo="saida", valor=p["valor"],
-                                   origem="compra", documento_id=id_,
-                                   descricao=f"{descricao} ({FORMAS[p['forma']]})", data=dia, usuario=usuario)
-
-        for d in debitos:  # RN-06: só os descontados viram conta a pagar ao credor
-            if d["descontado"]:
-                financeiro._gerar_contas_pagar(
-                    conn, fornecedor_id=None, favorecido=d["credor"],
-                    descricao=f"{TIPOS_DEBITO[d['tipo']]} do veículo {compra['placa']} (compra #{id_})",
-                    origem="debito_veiculo", documento_id=id_, valor=d["valor"], parcelas=1,
-                    primeiro_vencimento=d["vencimento"] or dia, data=dia, usuario=usuario)
-
-        repo.mudar_status(conn, id_, "rascunho", "aprovada", None, dia, usuario)
+        _efeitos(conn, id_, usuario)
+        repo.mudar_status(conn, id_, "rascunho", "aprovada", None, compra["data_operacao"], usuario)
 
 
 # ---------------------------------------------------------------- cancelamento (estorno)

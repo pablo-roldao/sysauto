@@ -21,14 +21,12 @@ def test_compra_preparacao_venda_e_baixas(conn, base):
     # 2. compra do carro (50.000 no PIX pelo banco) e de 4 tapetes a 25 (100 pelo caixa)
     compra = compra_veiculo(base, valor="50000", data=d(20),
                             pagamentos=[{"forma": "pix", "valor": "50000", "conta_financeira_id": banco}])
-    compras.aprovar(compra, USUARIO)
     carro = veiculo_da_compra(conn, compra)["id"]
     tapete = acessorios.criar({"codigo": "TAP-01", "nome": "Tapete", "preco_venda": "150"}, USUARIO)
-    compra_tapetes = compras.salvar_rascunho(None, {
+    compra_tapetes = compras.registrar({
         "tipo": "acessorios", "fornecedor_id": base["loja"], "data_operacao": d(20),
         "itens": [{"acessorio_id": tapete, "quantidade": 4, "custo_unitario": "25"}],
         "pagamentos": [{"forma": "dinheiro", "valor": "100", "conta_financeira_id": caixa}]}, USUARIO)
-    compras.aprovar(compra_tapetes, USUARIO)
 
     # 3. preparação: oficina de 1.000 (gera conta a pagar) e 1 tapete aplicado no carro
     oficina = pessoas.criar("fornecedores", {"tipo": "oficina", "tipo_pessoa": "PJ", "nome": "Oficina do Zé",

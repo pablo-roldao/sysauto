@@ -16,8 +16,9 @@ Este documento guarda as decisões de negócio que definem o modelo de dados e o
 
 ## Compras (entrada de veículos)
 
-- **RN-04 Compra de particular.** A compra tem status `rascunho → aprovada | recusada | cancelada`. Só a aprovação gera efeitos.
-  - O rascunho pode ser editado. Depois de aprovada, a compra só muda de status, e toda mudança gera uma linha em `compra_status_historico`.
+- **RN-04 Compra de particular.** A compra é registrada num único formulário e já nasce `aprovada`: a gravação e os efeitos (estoque, caixa, contas a pagar) acontecem na mesma transação. Depois disso ela só pode ir para `cancelada` (RN-06).
+  - Os status `rascunho` e `recusada` continuam válidos no banco só para registros antigos, de quando a compra passava por rascunho e aprovação. Um rascunho antigo ainda pode ser aprovado.
+  - Toda mudança de status gera uma linha em `compra_status_historico`.
   - O veículo vem de uma ficha `cadastrado` ou é criado no próprio formulário da compra. Compra de veículo exige fornecedor `vendedor_particular`; compra de acessórios exige fornecedor `acessorios`.
 - **RN-05 Pagamento da compra.** A compra pode ser:
   - **à vista** (dinheiro, PIX ou transferência): sai dinheiro de uma conta financeira;
@@ -49,6 +50,7 @@ Este documento guarda as decisões de negócio que definem o modelo de dados e o
   Só pode ser criado para um veículo `em_preparacao`.
 - **RN-10 Status do serviço.** `a_fazer → em_andamento → concluido`, ou `cancelado` antes de concluir. As categorias não têm ordem obrigatória.
   - Só conclui o que está em andamento.
+  - Um serviço já feito pode ser registrado direto como concluído: na mesma transação ele passa por `a_fazer`, `em_andamento` e `concluido`, na data informada, e gera a conta a pagar da RN-11.
   - Enquanto não é concluído, o serviço pode ser editado (descrição, valor, prestador). Depois de concluído, fica congelado.
   - Toda mudança grava uma linha em `servico_status_historico`.
   - O cancelamento exige motivo. Serviço cancelado não entra no custo.
@@ -75,8 +77,10 @@ Este documento guarda as decisões de negócio que definem o modelo de dados e o
 ## Vendas
 
 - **RN-17 Status da venda.** `orcamento → aprovada | recusada`. Uma venda aprovada só pode ir para `cancelada` (RN-24).
+  - **Venda direta:** a venda fechada na hora é gravada e aprovada na mesma transação (o histórico registra `orcamento` e `aprovada` na mesma data), com as mesmas regras da aprovação: pagamentos fechando com o total, RN-34 e troca.
+  - **Venda com orçamento:** quando o cliente ainda vai decidir, a venda fica em `orcamento` (RN-19) e depois é aprovada com "Fechar venda".
 - **RN-18 Itens da venda.** Uma venda pode ter veículos e acessórios. Só entra veículo `disponivel`, ou `reservado` pelo próprio orçamento.
-- **RN-19 Orçamento e reserva.** Um orçamento com validade (em dias) reserva os veículos dele. Orçamento vencido libera os veículos e não pode mais ser aprovado. Pode receber sinal como pagamento antecipado (dinheiro, PIX ou transferência).
+- **RN-19 Orçamento e reserva.** O orçamento é opcional (a venda pode ser direta, RN-17). Um orçamento com validade (em dias) reserva os veículos dele. Orçamento vencido libera os veículos e não pode mais ser aprovado. Pode receber sinal como pagamento antecipado (dinheiro, PIX ou transferência).
   - **Validade:** entre 1 e 60 dias. A venda é aprovada com data entre a do orçamento e o fim da validade.
   - **Vencimento:** não há processo agendado. A liberação roda ao abrir as telas de Vendas e Veículos e no início das operações de venda, com o histórico datado no dia seguinte ao vencimento.
   - **Orçamento vencido** não é editado nem aprovado, só recusado. Um orçamento retroativo que já nasce vencido (carga histórica) reserva e libera o veículo na mesma transação.

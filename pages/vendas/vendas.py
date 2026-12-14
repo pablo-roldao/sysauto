@@ -1,16 +1,18 @@
-"""Vendas: orçamento com reserva, sinal, aprovação, recusa, cancelamento e recibo
-(RN-17 a 24, RN-34). Só interface: toda regra está em services/vendas.py."""
+"""Vendas: venda fechada num formulário só, ou orçamento com reserva e sinal que depois vira
+venda; recusa, cancelamento e recibo (RN-17 a 24, RN-34). Só interface: toda regra está em
+services/vendas.py."""
 
 from datetime import date, timedelta
 from decimal import Decimal
 
-import pandas as pd
 import streamlit as st
 
 from core.auth import usuario_atual
+from pages._blocos import (aplicar_pendente, itens_acessorios, limpar_blocos, novo_cliente, novo_vendedor_loja,
+                           pagamento)
 from pages._formularios import formulario_veiculo
-from pages._ui import (decimal_ou_zero, executar, formatar_data, formatar_moeda, mostrar_aviso, registros_editor,
-                       selecionar_opcao, tabela_simples)
+from pages._ui import (decimal_ou_zero, executar, formatar_data, formatar_moeda, mostrar_aviso, proximo_passo,
+                       selecionar_opcao, tabela_com_acoes, tabela_simples)
 from services import estoque, financeiro, recibo
 from services import vendas as svc
 from services.erros import RegraNegocioError
@@ -18,90 +20,28 @@ from services.erros import RegraNegocioError
 sessao = usuario_atual()
 usuario = sessao.email
 PREFIXO_FORM = "vdf_"  # widgets do formulário (limpos a cada abertura)
-FORMAS_EDITOR = {k: n for k, n in svc.FORMAS.items() if k != "troca"}  # a troca tem seção própria
+FORMAS_BLOCOS = {k: n for k, n in svc.FORMAS.items() if k != "troca"}  # a troca tem seção própria
 
 
-def limpar(*prefixos: str) -> None:
-    for chave in [k for k in st.session_state if str(k).startswith(prefixos)]:
-        del st.session_state[chave]
+def limpar_formulario() -> None:
+    limpar_blocos(PREFIXO_FORM, "vt_", "rc_", "rl_", "_novo_vdf_", "_novo_vt_")
 
 
-# ---------------------------------------------------------------- formulário do orçamento
-
-
-def editor_acessorios(atuais: list[dict], acessorios: dict[int, dict]) -> list[dict]:
-    rotulo = {f"{a['codigo']} - {a['nome']}": id_ for id_, a in acessorios.items()}
-    nome = {id_: r for r, id_ in rotulo.items()}
-    df = pd.DataFrame({
-        "acessorio": pd.Series([nome.get(i["acessorio_id"]) for i in atuais], dtype="object"),
-        "quantidade": pd.Series([i["quantidade"] for i in atuais], dtype="Int64"),
-        "preco_unitario": pd.Series([float(i["preco_unitario"]) for i in atuais], dtype="float"),
-    })
-    editado = st.data_editor(
-        df, num_rows="dynamic", hide_index=True, key=f"{PREFIXO_FORM}acessorios", width="stretch",
-        alt="Acessórios do orçamento",
-        column_config={
-            "acessorio": st.column_config.SelectboxColumn("Acessório", options=list(rotulo), required=True),
-            "quantidade": st.column_config.NumberColumn("Quantidade", min_value=1, step=1, required=True),
-            "preco_unitario": st.column_config.NumberColumn("Preço unitário (R$)", min_value=0.01, format="%.2f",
-                                                            required=True),
-        },
-    )
-    linhas = [{"acessorio_id": rotulo.get(l["acessorio"]), "quantidade": l["quantidade"],
-               "preco_unitario": l["preco_unitario"]} for l in registros_editor(editado)]
-    for l in linhas:
-        a = acessorios.get(l["acessorio_id"])
-        if a and l["quantidade"] and a["saldo"] < l["quantidade"]:
-            st.warning(f"{a['codigo']}: saldo atual {a['saldo']}, menor que a quantidade. A aprovação será recusada "
-                       "se o saldo não for reposto.", icon=":material/inventory_2:")
-    return linhas
-
-
-def editor_pagamentos(atuais: list[dict], contas: dict[int, str], financeiras: dict[int, str]) -> list[dict]:
-    r_forma = {n: k for k, n in FORMAS_EDITOR.items()}
-    r_conta = {n: k for k, n in contas.items()}
-    r_fin = {n: k for k, n in financeiras.items()}
-    df = pd.DataFrame({
-        "forma": pd.Series([svc.FORMAS[p["forma"]] for p in atuais], dtype="object"),
-        "valor": pd.Series([float(p["valor"]) for p in atuais], dtype="float"),
-        "conta": pd.Series([contas.get(p["conta_financeira_id"]) for p in atuais], dtype="object"),
-        "parcelas": pd.Series([p["parcelas"] for p in atuais], dtype="Int64"),
-        "vencimento": pd.Series([p["primeiro_vencimento"] for p in atuais], dtype="datetime64[ns]"),
-        "financeira": pd.Series([financeiras.get(p["fornecedor_id"]) for p in atuais], dtype="object"),
-        "retorno": pd.Series([float(p["percentual_retorno"]) if p["percentual_retorno"] is not None else None
-                              for p in atuais], dtype="float"),
-    })
-    editado = st.data_editor(
-        df, num_rows="dynamic", hide_index=True, key=f"{PREFIXO_FORM}pagamentos", width="stretch",
-        alt="Formas de pagamento do orçamento",
-        column_config={
-            "forma": st.column_config.SelectboxColumn("Forma *", options=list(r_forma), required=True),
-            "valor": st.column_config.NumberColumn("Valor (R$) *", min_value=0.01, format="%.2f", required=True),
-            "conta": st.column_config.SelectboxColumn("Conta (à vista)", options=list(r_conta)),
-            "parcelas": st.column_config.NumberColumn("Parcelas", min_value=1, max_value=60, step=1),
-            "vencimento": st.column_config.DateColumn("1º vencimento", format="DD/MM/YYYY"),
-            "financeira": st.column_config.SelectboxColumn("Financeira", options=list(r_fin)),
-            "retorno": st.column_config.NumberColumn("Retorno (%)", min_value=0.0, max_value=100.0, format="%.2f"),
-        },
-    )
-    st.caption("À vista: escolha a conta. Cartão e parcelado: parcelas e 1º vencimento. Financiamento: financeira, "
-               "% de retorno e quando ela paga (vencimento).")
-    return [{"forma": r_forma.get(l["forma"]), "valor": l["valor"], "conta_financeira_id": r_conta.get(l["conta"]),
-             "parcelas": l["parcelas"], "primeiro_vencimento": l["vencimento"],
-             "fornecedor_id": r_fin.get(l["financeira"]), "percentual_retorno": l["retorno"]}
-            for l in registros_editor(editado)]
+# ---------------------------------------------------------------- formulário
 
 
 def secao_troca(troca_atual: dict | None, fichas: dict[int, str]) -> dict | None:
     tem = st.toggle("O cliente dá um veículo na troca", value=troca_atual is not None, key=f"{PREFIXO_FORM}tem_troca")
     if not tem:
         return None
-    origem = st.segmented_control("Ficha do usado", ["Ficha cadastrada", "Novo veículo"], required=True,
-                                  default="Ficha cadastrada" if troca_atual or fichas else "Novo veículo",
-                                  key=f"{PREFIXO_FORM}troca_origem")
     linha: dict = {"forma": "troca"}
+    origem = "Novo veículo"
+    if fichas:
+        origem = st.segmented_control("Ficha do usado", ["Novo veículo", "Ficha cadastrada"], required=True,
+                                      default="Ficha cadastrada" if troca_atual else "Novo veículo",
+                                      key=f"{PREFIXO_FORM}troca_origem")
     if origem == "Novo veículo":
-        linha["veiculo_novo"] = formulario_veiculo(None, prefixo="vt")
+        linha["veiculo_novo"] = formulario_veiculo(None, prefixo="vt", usuario=usuario)
     else:
         lista = list(fichas)
         atual = troca_atual["veiculo_id"] if troca_atual else None
@@ -115,10 +55,33 @@ def secao_troca(troca_atual: dict | None, fichas: dict[int, str]) -> dict | None
     return linha
 
 
-@st.dialog("Orçamento", width="large")
-def dialogo_orcamento(existente: dict | None) -> None:
+def efeitos_previstos(carros: list[dict], acessorios: list[dict], pagamentos: list[dict], contas: dict[int, str],
+                      financeiras: dict[int, str]) -> list[str]:
+    """O que fechar a venda gera nos outros módulos (mostrado antes de confirmar)."""
+    efeitos = [f"o veículo {c['placa']} vai para Vendido;" for c in carros]
+    efeitos += [f"baixa de {a['quantidade']}x {a['codigo']} no estoque;" for a in acessorios]
+    for p in pagamentos:
+        valor = formatar_moeda(decimal_ou_zero(p.get("valor")))
+        if p["forma"] == "cartao":
+            efeitos.append(f"{p.get('parcelas') or 1} conta(s) a receber da operadora somando {valor};")
+        elif p["forma"] == "parcelado":
+            efeitos.append(f"{p.get('parcelas') or 1} conta(s) a receber do cliente somando {valor};")
+        elif p["forma"] == "financiamento":
+            efeitos.append(f"conta a receber de {valor} da {financeiras.get(p.get('fornecedor_id'), 'financeira')}, "
+                           f"mais o retorno de {p.get('percentual_retorno') or 0}%;")
+        elif p["forma"] == "troca":
+            efeitos.append(f"o usado entra no estoque, em preparação, com custo de {valor};")
+        else:
+            efeitos.append(f"entrada de {valor} em {contas.get(p.get('conta_financeira_id'), 'conta a escolher')} "
+                           f"({svc.FORMAS[p['forma']]});")
+    return efeitos
+
+
+@st.dialog("Venda", width="large")
+def dialogo_venda(existente: dict | None) -> None:
+    """Nova venda (fechada na hora ou salva como orçamento) ou edição de um orçamento aberto."""
     venda = existente["venda"] if existente else None
-    st.subheader(f"Orçamento #{venda['id']}" if venda else "Novo orçamento")
+    st.subheader(f"Orçamento #{venda['id']}" if venda else "Nova venda")
     opcoes = svc.opcoes_formulario()
     clientes = {c["id"]: c["nome"] for c in opcoes["clientes"]}
     vendedores = {v["id"]: v["nome"] for v in opcoes["vendedores"]}
@@ -133,75 +96,126 @@ def dialogo_orcamento(existente: dict | None) -> None:
     # veículos: disponíveis + os já reservados por este orçamento
     no_orcamento = {i["veiculo_id"]: i for i in itens_atuais if i["veiculo_id"]}
     carros = {v["id"]: v for v in opcoes["veiculos"] if v["status"] == "disponivel" or v["id"] in no_orcamento}
-    if not clientes or not vendedores:
-        st.warning("Cadastre antes o cliente e o vendedor (Cadastros).", icon=":material/person_add:")
 
-    c1, c2, c3, c4 = st.columns([3, 3, 2, 1])
+    st.markdown("**1. Cliente e vendedor**")
+    chave_cli, chave_ven = f"{PREFIXO_FORM}cliente", f"{PREFIXO_FORM}vendedor"
+    aplicar_pendente(chave_cli)
+    aplicar_pendente(chave_ven)
+    c1, c2, c3 = st.columns([3, 3, 2])
     l_cli, l_ven = list(clientes), list(vendedores)
     cliente = c1.selectbox("Cliente *", l_cli, format_func=clientes.get, placeholder="Selecione",
                            index=l_cli.index(venda["cliente_id"]) if venda and venda["cliente_id"] in l_cli else None,
-                           key=f"{PREFIXO_FORM}cliente")
+                           key=chave_cli)
+    indice_ven = (l_ven.index(venda["vendedor_id"]) if venda and venda["vendedor_id"] in l_ven
+                  else 0 if len(l_ven) == 1 and chave_ven not in st.session_state else None)
     vendedor = c2.selectbox("Vendedor *", l_ven, format_func=vendedores.get, placeholder="Selecione",
-                            index=l_ven.index(venda["vendedor_id"]) if venda and venda["vendedor_id"] in l_ven else None,
-                            key=f"{PREFIXO_FORM}vendedor")
+                            index=indice_ven, key=chave_ven)
     dia = c3.date_input("Data *", value=venda["data_operacao"] if venda else date.today(), max_value=date.today(),
                         format="DD/MM/YYYY", key=f"{PREFIXO_FORM}data")
-    validade = c4.number_input("Validade (dias) *", min_value=1, max_value=60, step=1,
-                               value=int(venda["validade_dias"]) if venda else 7, key=f"{PREFIXO_FORM}validade")
-    st.caption(f"Reserva os veículos até {dia + timedelta(days=int(validade)):%d/%m/%Y}.")
+    novo_cliente(usuario, chave_cli, aberto=not clientes)
+    if not vendedores:
+        novo_vendedor_loja(usuario, chave_ven, aberto=True)
 
-    st.markdown("**Veículos**")
+    st.markdown("**2. Veículos e acessórios**")
+    if not carros:
+        st.warning("Nenhum veículo disponível. Um carro comprado fica disponível depois de liberado em Preparação.",
+                   icon=":material/directions_car:")
     escolhidos = st.multiselect(
         "Veículos disponíveis", list(carros), default=[v for v in no_orcamento if v in carros],
         format_func=lambda i: f"{carros[i]['placa']} - {carros[i]['veiculo']} {carros[i]['ano_modelo']}",
         placeholder="Escolha um ou mais veículos", key=f"{PREFIXO_FORM}veiculos")
     itens = []
+    abaixo_do_custo = []
     for veiculo_id in escolhidos:
         carro = carros[veiculo_id]
         atual = no_orcamento.get(veiculo_id)
-        preco = st.number_input(f"Preço de {carro['placa']} (R$)", min_value=0.0, step=500.0, format="%.2f",
+        c1, c2 = st.columns([2, 3], vertical_alignment="bottom")
+        preco = c1.number_input(f"Preço de {carro['placa']} (R$)", min_value=0.0, step=500.0, format="%.2f",
                                 value=float(atual["preco_unitario"] if atual else carro["preco_venda"]),
                                 key=f"{PREFIXO_FORM}preco_{veiculo_id}")
         margem = decimal_ou_zero(preco) - carro["custo_acumulado"]
-        st.caption(f"Custo total {formatar_moeda(carro['custo_acumulado'])} · margem {formatar_moeda(margem)}"
-                   + (" · **abaixo do custo: só um administrador aprova (RN-34)**" if margem < 0 else ""))
+        c2.caption(f"Custo total {formatar_moeda(carro['custo_acumulado'])} · margem {formatar_moeda(margem)}"
+                   + (" · abaixo do custo" if margem < 0 else ""))
+        if margem < 0:
+            abaixo_do_custo.append(carro["placa"])
         itens.append({"veiculo_id": veiculo_id, "preco_unitario": preco})
+    itens_acess = itens_acessorios(f"{PREFIXO_FORM}acess", acessorios, "preco_unitario", "Preço unitário (R$)",
+                                   lambda a: a["preco_venda"],
+                                   atuais=[i for i in itens_atuais if i["acessorio_id"]], avisar_saldo=True)
+    itens += itens_acess
 
-    st.markdown("**Acessórios**")
-    itens += editor_acessorios([i for i in itens_atuais if i["acessorio_id"]], acessorios)
-
-    st.markdown("**Pagamento**")
-    if sinal:
-        st.info(f"Sinal já recebido: {formatar_moeda(sinal)} (fica no orçamento e conta no total).",
-                icon=":material/payments:")
-    pagamentos = editor_pagamentos([p for p in pag_atuais if p["forma"] != "troca"], contas, financeiras)
+    st.markdown("**3. Pagamento**")
+    total = sum((Decimal(int(i.get("quantidade") or 1)) * decimal_ou_zero(i["preco_unitario"])
+                 for i in itens if i.get("veiculo_id") or i.get("acessorio_id")), Decimal("0"))
     troca = secao_troca(next((p for p in pag_atuais if p["forma"] == "troca"), None), fichas)
+    trocado = decimal_ou_zero(troca["valor"]) if troca else Decimal("0")
+    if sinal:
+        st.info(f"Sinal já recebido: {formatar_moeda(sinal)} (conta no total).", icon=":material/payments:")
+    restante = total - sinal - trocado
+    if restante < 0:
+        st.info(f"A troca passa do total: {formatar_moeda(-restante)} serão devolvidos ao cliente (conta a pagar).",
+                icon=":material/swap_horiz:")
+    pagamentos = pagamento(f"{PREFIXO_FORM}pag", FORMAS_BLOCOS, contas, restante, usuario, financeiras=financeiras,
+                           max_parcelas={"cartao": 12, "parcelado": 60},
+                           iniciais=[p for p in pag_atuais if p["forma"] != "troca"])
     if troca:
         pagamentos.append(troca)
     observacoes = st.text_area("Observações", (venda["observacoes"] or "") if venda else "", height=68,
                                key=f"{PREFIXO_FORM}obs")
+    st.metric("Total da venda", formatar_moeda(total))
 
-    total = sum((Decimal(int(i.get("quantidade") or 1)) * decimal_ou_zero(i["preco_unitario"])
-                 for i in itens if i.get("preco_unitario")), Decimal("0"))
-    pago = sinal + sum((decimal_ou_zero(p.get("valor")) for p in pagamentos), Decimal("0"))
-    trocado = decimal_ou_zero(troca["valor"]) if troca else Decimal("0")
-    with st.container(horizontal=True):
-        st.metric("Total", formatar_moeda(total), border=True)
-        st.metric("Pagamentos (com sinal)", formatar_moeda(pago), border=True)
-        st.metric("Falta" if pago <= total else "Devolução ao cliente", formatar_moeda(abs(total - pago)), border=True)
-    if pago > total and pago - total > trocado:
-        st.warning("Os pagamentos passam do total: o excedente só é aceito até o valor da troca.",
-                   icon=":material/calculate:")
-    elif pago < total:
-        st.caption("Dá para salvar o orçamento assim, mas a aprovação exige que os pagamentos fechem com o total.")
+    dados = {"cliente_id": cliente, "vendedor_id": vendedor, "data_operacao": dia, "itens": itens,
+             "pagamentos": pagamentos, "observacoes": observacoes}
 
-    if st.button("Salvar orçamento", type="primary", icon=":material/save:", key=f"{PREFIXO_FORM}salvar"):
-        dados = {"cliente_id": cliente, "vendedor_id": vendedor, "data_operacao": dia, "validade_dias": validade,
-                 "itens": itens, "pagamentos": pagamentos, "observacoes": observacoes}
-        if executar(lambda: svc.salvar_orcamento(venda["id"] if venda else None, dados, usuario),
-                    "Orçamento salvo: os veículos estão reservados até o vencimento."):
-            limpar(PREFIXO_FORM, "vt_")
-            st.rerun()
+    if venda:  # edição de orçamento aberto: salva; o fechamento é pelo "Fechar venda" da lista
+        validade = st.number_input("Validade (dias) *", min_value=1, max_value=60, step=1,
+                                   value=int(venda["validade_dias"]), key=f"{PREFIXO_FORM}validade")
+        if st.button("Salvar orçamento", type="primary", icon=":material/save:", key=f"{PREFIXO_FORM}orcamento"):
+            if executar(lambda: svc.salvar_orcamento(venda["id"], {**dados, "validade_dias": validade}, usuario),
+                        "Orçamento salvo."):
+                limpar_formulario()
+                st.rerun()
+        return
+
+    acess_escolhidos = [{"codigo": acessorios[a["acessorio_id"]]["codigo"], "quantidade": a["quantidade"]}
+                        for a in itens_acess if a["acessorio_id"]]
+    efeitos = efeitos_previstos([carros[i] for i in escolhidos], acess_escolhidos, pagamentos, contas, financeiras)
+    if efeitos:
+        st.info("Ao fechar a venda, numa única operação:\n" + "\n".join(f"- {e}" for e in efeitos),
+                icon=":material/sync_alt:")
+    bloqueado = False
+    if abaixo_do_custo:
+        if sessao.perfil == "admin":
+            bloqueado = not st.checkbox(f"Confirmo a venda abaixo do custo ({', '.join(abaixo_do_custo)})",
+                                        key=f"{PREFIXO_FORM}abaixo")
+        else:
+            st.error(f"Preço abaixo do custo ({', '.join(abaixo_do_custo)}): só um administrador fecha esta venda "
+                     "(RN-34). Dá para salvar como orçamento.", icon=":material/lock:")
+            bloqueado = True
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        fechar = st.button("Fechar venda", type="primary", icon=":material/check:", key=f"{PREFIXO_FORM}fechar",
+                           disabled=bloqueado)
+        with st.popover("Salvar como orçamento", icon=":material/request_quote:"):
+            st.caption("O orçamento reserva os veículos até o vencimento. Para concluir, use \"Fechar venda\" na "
+                       "linha dele.")
+            validade = st.number_input("Validade (dias) *", min_value=1, max_value=60, step=1, value=7,
+                                       key=f"{PREFIXO_FORM}validade")
+            orcamento = st.button("Salvar orçamento", icon=":material/save:", key=f"{PREFIXO_FORM}orcamento")
+    resultado: dict = {}
+    if fechar and executar(lambda: resultado.setdefault("id", svc.fechar(dados, usuario)), "Venda fechada."):
+        limpar_formulario()
+        st.session_state["vd_detalhe"] = resultado["id"]
+        proximo_passo(f"Venda #{resultado['id']} fechada. O recibo está no detalhe abaixo, e o que é a prazo já está "
+                      "em Contas a receber.", "contas_receber")
+        st.rerun()
+    if orcamento and executar(lambda: resultado.setdefault(
+            "id", svc.salvar_orcamento(None, {**dados, "validade_dias": validade}, usuario)), "Orçamento salvo."):
+        limpar_formulario()
+        st.session_state["vd_detalhe"] = resultado["id"]
+        proximo_passo(f"Orçamento #{resultado['id']} salvo: os veículos estão reservados até "
+                      f"{dia + timedelta(days=int(validade)):%d/%m/%Y}. Para concluir, use \"Fechar venda\" na linha "
+                      "do orçamento.")
+        st.rerun()
 
 
 # ---------------------------------------------------------------- ações
@@ -213,8 +227,8 @@ def dialogo_sinal(venda: dict) -> None:
     st.write(f"Sinal do orçamento **#{venda['id']}** ({venda['cliente']}). Entra no caixa agora e conta no total.")
     c1, c2 = st.columns(2)
     forma = c1.selectbox("Forma *", list(svc.A_VISTA), format_func=svc.A_VISTA.get, key="vds_forma")
-    conta = c2.selectbox("Conta *", list(contas), format_func=contas.get, index=None, placeholder="Selecione",
-                         key="vds_conta")
+    conta = c2.selectbox("Conta *", list(contas), format_func=contas.get, index=0 if len(contas) == 1 else None,
+                         placeholder="Selecione", key="vds_conta")
     c3, c4 = st.columns(2)
     valor = c3.number_input("Valor (R$) *", min_value=0.0, step=100.0, format="%.2f", key="vds_valor")
     dia = c4.date_input("Data", value=date.today(), min_value=venda["data_operacao"], max_value=date.today(),
@@ -225,10 +239,10 @@ def dialogo_sinal(venda: dict) -> None:
             st.rerun()
 
 
-@st.dialog("Aprovar venda", width="large")
+@st.dialog("Fechar venda", width="large")
 def dialogo_aprovar(detalhe: dict) -> None:
     venda = detalhe["venda"]
-    st.write(f"Aprovar a venda **#{venda['id']}** para **{venda['cliente']}** "
+    st.write(f"Fechar a venda do orçamento **#{venda['id']}** para **{venda['cliente']}** "
              f"({formatar_moeda(venda['total'])})?")
     carros = [i for i in detalhe["itens"] if i["veiculo_id"]]
     if carros:
@@ -238,10 +252,10 @@ def dialogo_aprovar(detalhe: dict) -> None:
     abaixo = [i["placa"] for i in carros if i["margem"] < 0]
     if abaixo:
         if sessao.perfil == "admin":
-            st.warning(f"Venda abaixo do custo ({', '.join(abaixo)}). Como administrador, você pode aprovar (RN-34).",
+            st.warning(f"Venda abaixo do custo ({', '.join(abaixo)}). Como administrador, você pode fechar (RN-34).",
                        icon=":material/trending_down:")
         else:
-            st.error(f"Venda abaixo do custo ({', '.join(abaixo)}): só um administrador pode aprovar (RN-34).",
+            st.error(f"Venda abaixo do custo ({', '.join(abaixo)}): só um administrador pode fechar (RN-34).",
                      icon=":material/lock:")
     efeitos = [f"veículo {i['placa']} vai para Vendido;" for i in carros]
     efeitos += [f"baixa de {i['quantidade']}x {i['codigo']} no estoque;" for i in detalhe["itens"] if i["acessorio_id"]]
@@ -264,9 +278,12 @@ def dialogo_aprovar(detalhe: dict) -> None:
     st.markdown("Numa única transação:\n" + "\n".join(f"- {e}" for e in efeitos))
     dia = st.date_input("Data da venda", value=min(date.today(), venda["valido_ate"]), min_value=venda["data_operacao"],
                         max_value=min(date.today(), venda["valido_ate"]), format="DD/MM/YYYY", key="vda_data")
-    if st.button("Aprovar", type="primary", icon=":material/check:", key="vda_conf_aprovar",
+    if st.button("Fechar venda", type="primary", icon=":material/check:", key="vda_conf_aprovar",
                  disabled=bool(abaixo) and sessao.perfil != "admin"):
-        if executar(lambda: svc.aprovar(venda["id"], usuario, dia), f"Venda #{venda['id']} aprovada."):
+        if executar(lambda: svc.aprovar(venda["id"], usuario, dia), f"Venda #{venda['id']} fechada."):
+            st.session_state["vd_detalhe"] = venda["id"]
+            proximo_passo(f"Venda #{venda['id']} fechada. O recibo está no detalhe abaixo, e o que é a prazo já está "
+                          "em Contas a receber.", "contas_receber")
             st.rerun()
 
 
@@ -365,54 +382,62 @@ except RegraNegocioError as erro:
     st.error(str(erro))
 
 st.title("Vendas")
+st.caption("\"Nova venda\" fecha a venda num formulário só. Se o cliente ainda vai decidir, salve como orçamento: "
+           "ele reserva o veículo e depois vira venda com \"Fechar venda\" na lista.")
 with st.container(horizontal=True, vertical_alignment="bottom"):
     busca = st.text_input("Buscar", key="vd_busca", placeholder="Cliente, vendedor, placa, acessório")
     situacao = selecionar_opcao("Situação", {"": "Todas", **svc.SITUACOES}, st.session_state.get("vd_situacao"),
                                 "vd_situacao")
-    novo = st.button("Novo orçamento", icon=":material/request_quote:", type="primary", key="vd_novo")
-
-lista = svc.listar(busca, situacao or None)
-selecionada = None
-if not lista:
-    st.info("Nenhuma venda encontrada. Comece por um orçamento: ele reserva os veículos até o vencimento.",
-            icon=":material/info:")
-else:
-    evento = st.dataframe(pd.DataFrame([{
-        "Nº": v["id"], "Data": formatar_data(v["data_venda"] or v["data_operacao"]), "Cliente": v["cliente"],
-        "Vendedor": v["vendedor"], "Itens": ", ".join(x for x in (v["veiculos"], v["acessorios"]) if x),
-        "Total": formatar_moeda(v["total"]), "Sinal": formatar_moeda(v["sinal"]) if v["sinal"] else "",
-        "Situação": svc.SITUACOES[v["situacao"]],
-    } for v in lista]), hide_index=True, on_select="rerun", selection_mode="single-row", key="vd_tabela",
-        alt="Orçamentos e vendas com cliente, itens, total e situação")
-    st.caption(f"{len(lista)} registro(s). Selecione uma linha para ver o detalhe e as ações.")
-    if evento.selection.rows and evento.selection.rows[0] < len(lista):
-        selecionada = lista[evento.selection.rows[0]]
+    novo = st.button("Nova venda", icon=":material/point_of_sale:", type="primary", key="vd_novo")
 
 if novo:
-    limpar(PREFIXO_FORM, "vt_")
-    dialogo_orcamento(None)
+    limpar_formulario()
+    dialogo_venda(None)
 
+lista = svc.listar(busca, situacao or None)
+if not lista:
+    st.info("Nenhuma venda encontrada. Use \"Nova venda\" para começar.", icon=":material/info:")
+    st.stop()
+
+ACOES = {"orcamento": ":material/check_circle: Fechar venda"}
+indice, clicada, _ = tabela_com_acoes(
+    [{"Nº": v["id"], "Data": formatar_data(v["data_venda"] or v["data_operacao"]), "Cliente": v["cliente"],
+      "Vendedor": v["vendedor"], "Itens": ", ".join(x for x in (v["veiculos"], v["acessorios"]) if x),
+      "Total": formatar_moeda(v["total"]), "Sinal": formatar_moeda(v["sinal"]) if v["sinal"] else "",
+      "Situação": svc.SITUACOES[v["situacao"]]} for v in lista],
+    [ACOES.get(v["situacao"], ":material/visibility: Detalhe") for v in lista],
+    "vd", "Orçamentos e vendas com cliente, itens, total e situação", selecionavel=True)
+st.caption(f"{len(lista)} registro(s). \"Detalhe\" (ou marcar a linha) mostra itens, pagamentos, efeitos, recibo e "
+           "as ações possíveis.")
+if indice is not None:
+    st.session_state["vd_detalhe"] = lista[indice]["id"]
+if clicada is not None:
+    st.session_state["vd_detalhe"] = lista[clicada]["id"]
+    if lista[clicada]["situacao"] == "orcamento":
+        dialogo_aprovar(svc.detalhe(lista[clicada]["id"]))
+
+selecionada = next((v for v in lista if v["id"] == st.session_state.get("vd_detalhe")), None)
 if selecionada:
     detalhe = svc.detalhe(selecionada["id"])
     situacao_atual = selecionada["situacao"]
     with st.container(horizontal=True):
-        orcamento_valido = situacao_atual == "orcamento"
-        if st.button("Editar", icon=":material/edit:", key="vd_editar", disabled=not orcamento_valido):
-            limpar(PREFIXO_FORM, "vt_")
-            dialogo_orcamento(detalhe)
-        if st.button("Registrar sinal", icon=":material/payments:", key="vd_sinal", disabled=not orcamento_valido):
-            limpar("vds_")
-            dialogo_sinal(selecionada)
-        if st.button("Aprovar", icon=":material/check_circle:", key="vd_aprovar", disabled=not orcamento_valido):
-            dialogo_aprovar(detalhe)
-        if st.button("Recusar", icon=":material/block:", key="vd_recusar",
-                     disabled=situacao_atual not in ("orcamento", "vencido")):
+        if situacao_atual == "orcamento":
+            if st.button("Fechar venda", type="primary", icon=":material/check_circle:", key="vd_aprovar"):
+                dialogo_aprovar(detalhe)
+            if st.button("Registrar sinal", icon=":material/payments:", key="vd_sinal"):
+                limpar_blocos("vds_")
+                dialogo_sinal(selecionada)
+            if st.button("Editar", icon=":material/edit:", key="vd_editar"):
+                limpar_formulario()
+                dialogo_venda(detalhe)
+        if situacao_atual in ("orcamento", "vencido") and st.button("Recusar", icon=":material/block:",
+                                                                    key="vd_recusar"):
             dialogo_recusar(selecionada)
-        if st.button("Cancelar venda", icon=":material/undo:", key="vd_cancelar", disabled=situacao_atual != "aprovada"):
-            dialogo_cancelar(selecionada)
         if situacao_atual == "aprovada":
             st.download_button("Baixar recibo", data=recibo.gerar_html(svc.recibo(selecionada["id"])),
-                               file_name=f"recibo-venda-{selecionada['id']}.html", mime="text/html",
+                               file_name=f"recibo-venda-{selecionada['id']}.html", mime="text/html", type="primary",
                                icon=":material/receipt:", key="vd_recibo",
                                help="Abra no navegador e imprima (ou salve em PDF).")
+            if st.button("Cancelar venda", icon=":material/undo:", key="vd_cancelar"):
+                dialogo_cancelar(selecionada)
     painel(detalhe)

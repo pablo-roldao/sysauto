@@ -4,15 +4,45 @@ from datetime import date
 
 import streamlit as st
 
-from pages._ui import selecionar_opcao
+from pages._ui import executar, selecionar_opcao
 from services import marcas_modelos, veiculos
 
 
-def formulario_veiculo(r: dict | None, prefixo: str = "veic") -> dict:
-    """Campos da ficha do veículo (tela Veículos e "novo veículo" na compra)."""
+def nova_marca_modelo(usuario: str, prefixo: str, marcas: dict[int, str], aberto: bool) -> None:
+    """Cadastro rápido de marca e modelo dentro do formulário (sem sair da compra ou da venda)."""
+    with st.expander("A marca ou o modelo não está na lista? Cadastrar agora", icon=":material/add_circle:",
+                     expanded=aberto):
+        c1, c2 = st.columns(2)
+        lista = [None, *marcas]
+        marca_id = c1.selectbox("Marca", lista, format_func=lambda i: "Nova marca" if i is None else marcas[i],
+                                key=f"{prefixo}_rm_marca")
+        nome_marca = c1.text_input("Nome da nova marca *", key=f"{prefixo}_rm_nome_marca") if marca_id is None else None
+        nome_modelo = c2.text_input("Nome do modelo *", key=f"{prefixo}_rm_modelo", placeholder="Ex.: Argo, Onix")
+        if st.button("Cadastrar marca e modelo", icon=":material/check:", key=f"{prefixo}_rm_salvar"):
+            resultado: dict = {}
+
+            def criar() -> None:
+                resultado["marca"] = marca_id or marcas_modelos.criar_marca(nome_marca, usuario)
+                resultado["modelo"] = marcas_modelos.criar_modelo(resultado["marca"], nome_modelo, usuario)
+
+            if executar(criar, "Marca e modelo cadastrados."):
+                st.session_state[f"_novo_{prefixo}_marca"] = resultado["marca"]
+                st.session_state[f"_novo_{prefixo}_modelo"] = resultado["modelo"]
+                for k in [k for k in st.session_state if str(k).startswith(f"{prefixo}_rm_")]:
+                    del st.session_state[k]
+                st.rerun(scope="fragment")
+
+
+def formulario_veiculo(r: dict | None, prefixo: str = "veic", usuario: str | None = None) -> dict:
+    """Campos da ficha do veículo (tela Veículos e "novo veículo" na compra e na troca). Com
+    `usuario`, oferece o cadastro rápido de marca e modelo."""
     r = r or {}
     marcas = {m["id"]: m["nome"] for m in marcas_modelos.listar_marcas()}
-    if not marcas:
+    for campo in ("marca", "modelo"):  # registro novo do cadastro rápido já vem escolhido
+        novo = st.session_state.pop(f"_novo_{prefixo}_{campo}", None)
+        if novo is not None:
+            st.session_state[f"{prefixo}_{campo}"] = novo
+    if not marcas and not usuario:
         st.warning("Cadastre marcas e modelos antes (Cadastros > Marcas e modelos).")
     c1, c2 = st.columns(2)
     lista_marcas = list(marcas)
@@ -24,6 +54,8 @@ def formulario_veiculo(r: dict | None, prefixo: str = "veic") -> dict:
     modelo_id = c2.selectbox("Modelo *", lista_modelos, format_func=modelos.get, placeholder="Selecione",
                              index=lista_modelos.index(r["modelo_id"]) if r.get("modelo_id") in lista_modelos else None,
                              key=f"{prefixo}_modelo")
+    if usuario:
+        nova_marca_modelo(usuario, prefixo, marcas, aberto=not marcas)
     c3, c4, c5 = st.columns(3)
     placa = c3.text_input("Placa *", r.get("placa") or "", key=f"{prefixo}_placa", placeholder="ABC1D23 ou ABC-1234")
     chassi = c4.text_input("Chassi *", r.get("chassi") or "", key=f"{prefixo}_chassi", max_chars=17)

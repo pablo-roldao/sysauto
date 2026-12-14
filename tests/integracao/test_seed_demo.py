@@ -29,10 +29,12 @@ def contar(conn, tabela):
 
 def test_cenario_deixa_cada_etapa_pronta(conn, seed):
     status = Counter(r["status"] for r in conn.execute("SELECT status FROM veiculos"))
-    # cadastrados: Gol 2016 (compra cancelada), Yaris e as fichas dos dois rascunhos
-    assert status == {"vendido": 2, "em_preparacao": 3, "disponivel": 2, "reservado": 1, "cadastrado": 4}
+    # em preparação: Gol 2014, T-Cross, Mobi, Tracker e Creta; cadastrados: Gol 2016 (cancelada) e Yaris
+    assert status == {"vendido": 2, "em_preparacao": 5, "disponivel": 2, "reservado": 1, "cadastrado": 2}
 
-    assert sorted(c["status"] for c in compras.listar()) == ["aprovada"] * 8 + ["cancelada"] + ["rascunho"] * 2
+    assert sorted(c["status"] for c in compras.listar()) == ["aprovada"] * 10 + ["cancelada"]
+    prontos = {v["id"] for v in preparacao.veiculos("em_preparacao") if v["servicos_abertos"] == 0}
+    assert prontos == {seed["mobi"], seed["tracker"], seed["creta"]}
 
     corolla = vendas.detalhe(seed["orcamento_corolla"])["venda"]
     assert corolla["status"] == "orcamento" and corolla["sinal"] == 5000
@@ -63,13 +65,13 @@ def test_todo_registro_e_identificavel(conn, seed):
 def test_passos_do_professor_funcionam_depois_do_seed(conn, seed):
     conn.execute("INSERT INTO usuarios (email, nome, perfil, usuario_email) VALUES (%s, 'Prof', 'admin', %s)",
                  (USUARIO, USUARIO))
-    compras.aprovar(seed["compra_tracker"], USUARIO)
-    compras.aprovar(seed["compra_creta"], USUARIO)
+    preparacao.salvar_servico(None, {"veiculo_id": seed["tracker"], "categoria": "estetica", "descricao": "Lavagem",
+                                     "valor": "200", "ja_concluido": True}, USUARIO)
+    preparacao.liberar_para_venda(seed["tracker"], USUARIO)
     preparacao.liberar_para_venda(seed["mobi"], USUARIO)
     vendas.aprovar(seed["orcamento_corolla"], USUARIO)
     status = {r["id"]: r["status"] for r in conn.execute("SELECT id, status FROM veiculos")}
-    assert status[seed["mobi"]] == "disponivel" and status[seed["corolla"]] == "vendido"
-    assert Counter(c["status"] for c in compras.listar())["rascunho"] == 0
+    assert status[seed["mobi"]] == status[seed["tracker"]] == "disponivel" and status[seed["corolla"]] == "vendido"
 
 
 def test_sem_confirmar_nao_grava(conn, banco_url, capsys):
@@ -107,8 +109,14 @@ def test_telas_abrem_com_o_cenario(seed):
         assert not at.exception, (pagina, at.exception)
 
     compras_tela = abrir("pages/compras/compras.py").dataframe[0].value
-    assert (compras_tela.astype(str).apply(lambda col: col.str.contains("Rascunho")).any(axis=None))
+    assert set(compras_tela["Status"]) == {"Aprovada", "Cancelada"}  # sem rascunho
     vendas_tela = abrir("pages/vendas/vendas.py").dataframe[0].value
     assert len(vendas_tela) == 4  # Argo, Onix, HB20 (recusada) e Corolla (orçamento)
+    assert list(vendas_tela["Ação"]).count(":material/check_circle: Fechar venda") == 1  # o Corolla
+    prep_tela = abrir("pages/preparacao/preparacao.py").dataframe[0].value
+    assert list(prep_tela["Pronto para venda"]).count("Sim") == 3  # Mobi, Tracker e Creta
     receber_tela = abrir("pages/financeiro/contas_receber.py").dataframe[0].value
-    assert len(receber_tela) >= 7
+    assert len(receber_tela) >= 1  # começa nos títulos em aberto
+    inicio = abrir("pages/inicio.py")
+    assert not any(s.value == "Primeiros passos" for s in inicio.subheader)  # ciclo completo: só pendências
+    assert any("pronto(s) para liberar" in m.value for m in inicio.markdown)

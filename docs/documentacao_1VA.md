@@ -44,11 +44,11 @@ O SysAuto registra esse ciclo num sistema único, em que cada operação produz 
 |---|---|
 | Cadastros | Clientes, fornecedores (vendedor particular, oficina, estética, despachante, financeira, acessórios), vendedores, marcas e modelos, veículos, acessórios e peças. Busca, edição, exclusão ou inativação e reativação. |
 | Acesso | Login com conta Google, usuários autorizados com perfil (admin, vendedor, financeiro, preparação), menu e permissões por perfil. |
-| Compras | Compra de veículo ou de acessórios com rascunho, aprovação, recusa e cancelamento por estorno. Pagamento à vista ou parcelado, débitos do veículo descontados ou informativos. |
+| Compras | Compra de veículo ou de acessórios registrada num formulário só, já com os efeitos no estoque e no financeiro, e cancelamento por estorno. Vendedor, marca, modelo e conta financeira podem ser cadastrados no próprio formulário. Pagamento à vista ou parcelado, débitos do veículo descontados ou informativos. |
 | Estoque | Veículo como item único (placa e chassi) com status e histórico; acessórios com saldo e custo médio. Livro-razão único de movimentações, ajuste de inventário. |
-| Preparação | Serviços por veículo (categoria, prestador ou equipe própria, status), peças aplicadas, liberação para venda, custo total do veículo. |
-| Vendas | Orçamento com validade que reserva o veículo, sinal, pagamento misto, troca, aprovação, recusa, cancelamento por estorno e recibo para download. |
-| Financeiro | Contas financeiras (caixa e bancos) com aporte, transferência e extrato; contas a pagar e a receber com baixa total ou parcial e estorno; despesas gerais; fluxo de caixa realizado e previsto. |
+| Preparação | Passos guiados até a liberação para venda: serviços por veículo (categoria, prestador ou equipe própria, status, inclusive serviço já feito), peças aplicadas e custo total do veículo. |
+| Vendas | Venda fechada num formulário só, ou orçamento com validade que reserva o veículo e recebe sinal, e depois vira venda. Pagamento misto, troca, recusa, cancelamento por estorno e recibo para download. |
+| Financeiro | Contas financeiras (caixa e bancos) com aporte, transferência e extrato; contas a pagar e a receber com "Pagar" e "Receber" na linha do título, baixa total ou parcial e estorno; despesas gerais; fluxo de caixa realizado e previsto. |
 
 Ficaram fora do escopo, como evolução possível: consignação, comissão de vendedor, juros e multa por atraso, garantia e pós-venda, avaliação técnica formal antes da compra e conferência de caixa. Isso mantém o sistema em escala reduzida, como o enunciado pede, sem perder o ciclo principal. Juros e multa, por exemplo, exigiriam regras de cálculo que não mudam a integração entre os módulos.
 
@@ -129,7 +129,7 @@ flowchart LR
 | Contas financeiras, Contas a pagar e a receber, Despesas, Fluxo de caixa | E | – | E | – |
 | Usuários | E | – | – | – |
 
-O service também confere o perfil quando a regra depende dele: a venda abaixo do custo (RN-34) relê o perfil no banco antes de aprovar.
+O service também confere o perfil quando a regra depende dele: a venda abaixo do custo (RN-34) relê o perfil no banco antes de fechar a venda.
 
 ## 3. Modelo de dados
 
@@ -234,27 +234,26 @@ Veículo, compra, venda e serviço têm status, que muda apenas pelas operaçõe
 stateDiagram-v2
     state "Veículo" as Veiculo {
         [*] --> cadastrado: ficha criada
-        cadastrado --> em_preparacao: compra aprovada ou recebido na troca
+        cadastrado --> em_preparacao: compra registrada ou recebido na troca
         em_preparacao --> cadastrado: compra ou venda com troca cancelada
         em_preparacao --> disponivel: liberar para venda
         disponivel --> em_preparacao: reparo de última hora
         disponivel --> reservado: orçamento salvo
         reservado --> disponivel: orçamento recusado, vencido ou sem o carro
-        reservado --> vendido: venda aprovada
+        reservado --> vendido: venda fechada
+        disponivel --> vendido: venda direta
         vendido --> disponivel: venda cancelada
     }
     state "Compra" as Compra {
-        [*] --> rascunho: salvar rascunho
-        rascunho --> c_aprovada: aprovar
-        rascunho --> c_recusada: recusar
+        [*] --> c_aprovada: registrar compra
         c_aprovada --> c_cancelada: cancelar (estorno)
         state "aprovada" as c_aprovada
-        state "recusada" as c_recusada
         state "cancelada" as c_cancelada
     }
     state "Venda" as Venda {
         [*] --> orcamento: salvar orçamento
-        orcamento --> v_aprovada: aprovar
+        [*] --> v_aprovada: fechar venda (direta)
+        orcamento --> v_aprovada: fechar venda
         orcamento --> v_recusada: recusar
         v_aprovada --> v_cancelada: cancelar (estorno)
         state "aprovada" as v_aprovada
@@ -265,6 +264,7 @@ stateDiagram-v2
         [*] --> a_fazer: novo serviço
         a_fazer --> em_andamento: iniciar
         em_andamento --> concluido: concluir
+        [*] --> concluido: serviço já feito
         a_fazer --> cancelado: cancelar
         em_andamento --> cancelado: cancelar
     }
@@ -294,16 +294,16 @@ Cada módulo oferece aos outros estas funções internas:
 
 | Operação (service) | O que acontece na mesma transação |
 |---|---|
-| Aprovar compra de veículo (`compras.aprovar`) | Entrada no estoque com o custo de aquisição; veículo `cadastrado` → `em_preparacao` (histórico); saída de caixa nas formas à vista; contas a pagar ao vendedor (parcelado) e aos credores dos débitos descontados. |
-| Aprovar compra de acessórios | Entrada de cada item no estoque (atualiza o custo médio); caixa ou contas a pagar ao fornecedor. |
+| Registrar compra de veículo (`compras.registrar`) | Gravação da compra já aprovada e, na mesma transação: ficha do veículo (se for nova); entrada no estoque com o custo de aquisição; veículo `cadastrado` → `em_preparacao` (histórico); saída de caixa nas formas à vista; contas a pagar ao vendedor (parcelado) e aos credores dos débitos descontados. |
+| Registrar compra de acessórios | Entrada de cada item no estoque (atualiza o custo médio); caixa ou contas a pagar ao fornecedor. |
 | Cancelar compra (`compras.cancelar`) | Estorno da entrada de estoque, do caixa e dos títulos; veículo volta a `cadastrado`. Bloqueado se há título pago, preparação no veículo ou acessório já consumido. |
-| Concluir serviço (`preparacao.concluir`) | Serviço `em_andamento` → `concluido` (histórico; passa a compor o custo); com prestador e valor > 0, conta a pagar ao prestador. |
+| Concluir serviço (`preparacao.concluir`, ou `preparacao.salvar_servico` com serviço já feito) | Serviço `em_andamento` → `concluido` (histórico; passa a compor o custo); com prestador e valor > 0, conta a pagar ao prestador. |
 | Usar peça (`preparacao.usar_peca`) | Registro em `pecas_veiculo` e saída do acessório a custo médio, que entra no custo do veículo. Devolver a peça estorna a saída. |
 | Liberar para venda (`preparacao.liberar_para_venda`) | `em_preparacao` → `disponivel`, só sem serviço aberto. |
 | Salvar orçamento (`vendas.salvar_orcamento`) | Reserva os veículos (`disponivel` → `reservado`); cria a ficha do usado da troca, se for nova. |
 | Registrar sinal (`vendas.registrar_sinal`) | Entrada imediata no caixa. |
 | Recusar orçamento (`vendas.recusar`) | Libera os veículos; o sinal vira conta a pagar de devolução. |
-| Aprovar venda (`vendas.aprovar`) | Veículos → `vendido` e saída do estoque; baixa dos acessórios; entrada no caixa das formas à vista; contas a receber de cartão, financiamento, retorno do financiamento e parcelado; entrada do usado da troca (`em_preparacao`, custo = valor de troca); devolução do excedente da troca. |
+| Fechar venda (`vendas.fechar`, venda direta, ou `vendas.aprovar`, a partir do orçamento) | Veículos → `vendido` e saída do estoque; baixa dos acessórios; entrada no caixa das formas à vista; contas a receber de cartão, financiamento, retorno do financiamento e parcelado; entrada do usado da troca (`em_preparacao`, custo = valor de troca); devolução do excedente da troca. |
 | Cancelar venda (`vendas.cancelar`) | Estorna estoque, troca e contas a receber; veículos voltam a `disponivel`; o que já entrou no caixa vira devolução ao cliente. Bloqueado se há parcela recebida ou se o usado da troca já foi vendido, reservado ou preparado. |
 | Baixar título (`financeiro.baixar_conta_pagar/receber`) | Registro em `baixas` e movimentação na conta financeira; o status do título muda na view. |
 | Lançar despesa já paga (`despesas.criar`) | Despesa, conta a pagar e baixa juntas. |
@@ -322,11 +322,11 @@ sequenceDiagram
     participant F as Financeiro
 
     U->>F: Aporte: Banco 100.000 e Caixa 5.000
-    U->>C: Aprovar compra do carro por 50.000 (PIX, Banco)
+    U->>C: Registrar compra do carro por 50.000 (PIX, Banco)
     C->>E: Entrada do carro, custo de aquisição 50.000
     C->>E: Status cadastrado para em_preparacao
     C->>F: Saída de 50.000 no Banco
-    U->>C: Aprovar compra de 4 tapetes a 25 (dinheiro, Caixa)
+    U->>C: Registrar compra de 4 tapetes a 25 (dinheiro, Caixa)
     C->>E: Entrada de 4 tapetes, custo médio 25
     C->>F: Saída de 100 no Caixa
     U->>P: Concluir serviço de funilaria da oficina (1.000)
@@ -340,7 +340,7 @@ sequenceDiagram
     V->>E: Status disponivel para reservado
     U->>V: Sinal de 2.000 em dinheiro
     V->>F: Entrada de 2.000 no Caixa
-    U->>V: Aprovar venda
+    U->>V: Fechar venda
     V->>E: Carro vendido, saída do tapete
     V->>E: Usado da troca entra em_preparacao, custo 15.000
     V->>F: Entrada de 3.150 (PIX) no Banco
@@ -363,7 +363,7 @@ Cada número dos saldos finais tem origem numa operação de outro módulo:
 | Compra do carro (PIX) | Compras | | −50.000 |
 | Compra dos tapetes (dinheiro) | Compras | −100 | |
 | Sinal do orçamento | Vendas | +2.000 | |
-| PIX na aprovação da venda | Vendas | | +3.150 |
+| PIX no fechamento da venda | Vendas | | +3.150 |
 | Baixa da conta a pagar da oficina | Preparação → Financeiro | | −1.000 |
 | Baixa do financiamento | Vendas → Financeiro | | +40.000 |
 | Baixa do retorno do financiamento | Vendas → Financeiro | | +800 |
@@ -423,11 +423,11 @@ Cada regra tem um código (RN-xx), citado nos testes e no código. O texto compl
 
 | RN | Regra | Justificativa | Garantida por |
 |---|---|---|---|
-| RN-04 | Compra com status rascunho → aprovada, recusada ou cancelada; só a aprovação gera efeitos | Permite montar e revisar a compra antes de mexer em estoque e caixa | Service e histórico |
+| RN-04 | Compra registrada num formulário só, já aprovada e com os efeitos; depois, só cancelada (rascunho e recusada ficam para registros antigos) | Concluir a compra num passo, com o resumo dos efeitos antes de confirmar | Service (transação única) e histórico |
 | RN-05 | Pagamento à vista (sai do caixa) ou parcelado (N contas a pagar); a soma fecha com o valor líquido | Reflete como a loja paga o vendedor particular | Service e CHECK forma × campos |
 | RN-05a | Cancelar compra aprovada estorna estoque, caixa e títulos; bloqueado se o carro saiu de preparação, há título pago ou acessório consumido | Desfazer sem apagar, e sem deixar estoque negativo ou dinheiro sem origem | Service e trigger de saldo |
 | RN-06 | Débitos (IPVA, multa, gravame) descontados viram conta a pagar ao credor; informativos só ficam registrados | A loja assume a dívida do carro e desconta do vendedor | Service |
-| RN-07 | Aprovar: veículo em preparação com custo = valor da compra, entrada de estoque e lançamentos financeiros, numa transação | Compras impacta Estoque e Financeiro de forma atômica | Service (transação única) |
+| RN-07 | Registrar: veículo em preparação com custo = valor da compra, entrada de estoque e lançamentos financeiros, numa transação | Compras impacta Estoque e Financeiro de forma atômica | Service (transação única) |
 | RN-08 | Placa e chassi únicos entre veículos não vendidos | Um carro vendido pode voltar por recompra ou troca | Índices únicos parciais |
 
 ### 5.3 Preparação
@@ -435,7 +435,7 @@ Cada regra tem um código (RN-xx), citado nos testes e no código. O texto compl
 | RN | Regra | Justificativa | Garantida por |
 |---|---|---|---|
 | RN-09 | Serviço com categoria, descrição, valor e prestador opcional, só em veículo em preparação | Serviço só faz sentido no carro que está sendo preparado | Service |
-| RN-10 | Status a fazer → em andamento → concluído, ou cancelado (com motivo); concluído fica congelado | Acompanhar o andamento; o valor que entrou no custo não muda depois | Service e histórico imutável |
+| RN-10 | Status a fazer → em andamento → concluído, ou cancelado (com motivo); concluído fica congelado; serviço já feito pode ser registrado concluído | Acompanhar o andamento; o valor que entrou no custo não muda depois | Service e histórico imutável |
 | RN-11 | Concluir com prestador e valor > 0 gera conta a pagar ao prestador | O serviço terceirizado vira obrigação financeira quando é entregue | Service (transação única) |
 | RN-12 | Peça do estoque usada no carro sai a custo médio e soma no custo; devolução estorna | O custo da peça passa do estoque para o carro | Service, `pecas_veiculo` imutável, trigger de saldo |
 | RN-13 | Liberar para venda só sem serviço a fazer ou em andamento | Não anunciar carro que ainda está na oficina | Service |
@@ -452,13 +452,13 @@ Cada regra tem um código (RN-xx), citado nos testes e no código. O texto compl
 
 | RN | Regra | Justificativa | Garantida por |
 |---|---|---|---|
-| RN-17 | Venda: orçamento → aprovada ou recusada; aprovada só vai para cancelada | Ciclo comercial da loja | Service e histórico |
+| RN-17 | Venda direta (fechada na hora) ou orçamento → aprovada ou recusada; aprovada só vai para cancelada | Ciclo comercial da loja, sem obrigar o orçamento | Service e histórico |
 | RN-18 | Só entra veículo disponível, ou reservado pelo próprio orçamento | Não vender o mesmo carro duas vezes | Service (status do veículo e reserva); índice único impede o mesmo item duas vezes na venda |
-| RN-19 | Orçamento com validade (1 a 60 dias) reserva o carro; vencido libera e não aprova; aceita sinal | Segurar o carro para o cliente por tempo limitado | Service; liberação ao abrir as telas e nas operações de venda |
+| RN-19 | Orçamento opcional com validade (1 a 60 dias) reserva o carro; vencido libera e não aprova; aceita sinal | Segurar o carro para o cliente por tempo limitado | Service; liberação ao abrir as telas e nas operações de venda |
 | RN-20 | Pagamento misto (dinheiro, PIX, transferência, cartão, financiamento com retorno, parcelado, troca) que fecha com o total | Reflete como os clientes de seminovos pagam | Service e CHECK forma × campos |
 | RN-21 | Troca: usado entra em preparação com custo = valor de troca; excedente vira devolução ao cliente | A troca é forma de pagamento e também uma compra | Service (transação única) |
 | RN-22 | Venda referencia o vendedor cadastrado; sem comissão | Saber quem vendeu, separado de quem digitou | FK e service |
-| RN-23 | Aprovar: vendido, baixa de acessórios, entrada da troca, contas a receber, caixa e retorno, numa transação | Vendas impacta Estoque e Financeiro de forma atômica | Service (transação única) |
+| RN-23 | Fechar a venda: vendido, baixa de acessórios, entrada da troca, contas a receber, caixa e retorno, numa transação | Vendas impacta Estoque e Financeiro de forma atômica | Service (transação única) |
 | RN-24 | Cancelar aprovada estorna tudo; o que entrou no caixa vira devolução; bloqueado se o usado já foi vendido, reservado ou preparado | Desfazer a venda sem apagar e sem deixar custo sem destino | Service |
 | RN-34 | Venda abaixo do custo total só com perfil admin | Proteger a margem; o vendedor não dá prejuízo sem aval | Service (relê o perfil no banco) e aviso na tela |
 
@@ -545,7 +545,7 @@ O enunciado (seção 5) pede organização clara, separação mínima entre dado
 
 ### 6.4 Evidências
 
-A suíte tem 250 testes: 95 de regras puras e 155 de integração contra um PostgreSQL temporário (pgserver), dos quais 39 abrem as telas com `streamlit.testing.AppTest`. Os testes nunca tocam o banco do Supabase.
+A suíte tem 263 testes: 95 de regras puras e 168 de integração contra um PostgreSQL temporário (pgserver), dos quais 45 abrem as telas com `streamlit.testing.AppTest`. Os testes nunca tocam o banco do Supabase.
 
 | Teste | O que prova |
 |---|---|
@@ -553,7 +553,7 @@ A suíte tem 250 testes: 95 de regras puras e 155 de integração contra um Post
 | [`tests/integracao/test_ponta_a_ponta.py`](../tests/integracao/test_ponta_a_ponta.py) | O fluxo da seção 4.3, conferido no final. |
 | `tests/integracao/test_rls.py` | Toda tabela tem RLS; um papel sem privilégio não lê nada; as views respeitam o RLS de quem consulta. |
 | `tests/integracao/test_compras.py`, `test_preparacao.py`, `test_vendas.py`, `test_financeiro.py` | Cada RN do módulo, inclusive os bloqueios (cancelar com título pago, vender abaixo do custo sem ser admin, peça sem saldo). |
-| `tests/integracao/test_telas.py` | Toda tela abre sem erro, e as operações principais (compra, orçamento, aprovação, baixa, aporte, despesa) funcionam pelo formulário. |
+| `tests/integracao/test_telas.py` | Toda tela abre sem erro, e as operações principais funcionam pela tela. A partir do banco vazio, a compra é registrada num formulário só, com vendedor, marca, modelo e conta cadastrados ali mesmo; a preparação vai até a liberação; a venda é fechada com o cliente cadastrado no formulário; e a baixa e o estorno são feitos pelo botão da linha. |
 | `tests/integracao/test_seed_demo.py` | O cenário de demonstração (seção 6.5) deixa cada etapa pronta para agir, todo registro dele é identificável, as telas abrem com ele carregado e a carga não roda duas vezes. |
 
 ### 6.5 Implantação
@@ -584,24 +584,26 @@ Os testes (`pytest`) sobem um PostgreSQL temporário próprio e não tocam o ban
 
 **Dados de demonstração.** O script `python -m scripts.seed_demo --confirmar` carrega um cenário fictício pelos próprios services, com datas nos 45 dias anteriores à carga. Ele deixa cada tela pronta para agir:
 
-- compras em rascunho (Tracker e Creta) para aprovar;
-- um carro pronto para liberar para venda (Mobi) e serviços a fazer e em andamento (Gol 2014 e T-Cross);
-- carros disponíveis (HB20 e Polo) e um orçamento aberto com sinal (Corolla) para aprovar;
+- carros recém-comprados e prontos para liberar para venda (Mobi, Tracker e Creta) e serviços a fazer e em andamento (Gol 2014 e T-Cross);
+- carros disponíveis (HB20 e Polo) e um orçamento aberto com sinal (Corolla) para fechar a venda;
 - vendas aprovadas com financiamento, troca e parcelado, e títulos a pagar e a receber em aberto.
 
 Todos os registros têm `usuario_email = demonstracao@sysauto.invalid`, e as compras e vendas têm a observação "Dados de demonstração". Antes de gravar, o script confere se a carga já foi feita ou se algum dado do cenário já existe; havendo conflito, não grava nada.
 
-### 6.6 Limitações conhecidas e melhorias previstas
+### 6.6 Usabilidade e melhorias previstas
 
-A principal limitação está nas telas de Compras e de Vendas. Depois de salvar um rascunho ou um orçamento, o sistema volta para a lista sem avisar que a operação ainda precisa ser aprovada nem mostrar onde aprovar. A aprovação existe e funciona (seleciona-se a linha na tabela e clica-se em "Aprovar"), mas o passo não fica evidente para quem usa a tela pela primeira vez. Para que a avaliação não comece com o sistema vazio, o app publicado tem dados de demonstração (seção 6.5).
+A primeira avaliação mostrou que a compra não era concluída pela tela: depois de salvar o rascunho, o sistema voltava para a lista sem indicar que faltava aprovar. As telas foram revistas para que cada operação essencial se resolva num único formulário, com o próximo passo sempre visível:
 
-Estão previstas estas melhorias:
+- a compra é registrada já aprovada, com um resumo do que ela vai gerar no estoque e no financeiro antes de confirmar;
+- a venda é fechada direto no formulário; o orçamento continua como opção para reservar o carro;
+- o pagamento é preenchido por forma, só com os campos daquela forma, e o último valor já vem com o que falta;
+- vendedor particular, cliente, vendedor da loja, marca, modelo e conta financeira podem ser cadastrados dentro do formulário em que fazem falta;
+- depois de cada operação aparece o resultado e um atalho para a etapa seguinte (da compra para a Preparação, da liberação para Vendas);
+- as ações mais comuns ficam na linha da tabela: "Fechar venda", "Iniciar", "Concluir", "Liberar para venda", "Pagar", "Receber" e "Estornar";
+- a Preparação mostra os passos até a liberação e aceita registrar um serviço já feito;
+- a tela inicial mostra as pendências do perfil, com atalho para cada tela, e um roteiro de primeiros passos enquanto o ciclo não foi feito.
 
-- um botão "Salvar e aprovar" nos formulários de Compras e de Vendas, para concluir a operação sem voltar à lista;
-- um aviso depois de salvar ("Rascunho salvo: falta aprovar"), com o botão de aprovação ao lado;
-- alçada de aprovação configurável por perfil, para cada revenda decidir se o próprio comprador ou vendedor efetiva a operação ou se ela passa por um gerente;
-- um guia de primeiros passos na tela inicial, com a ordem dos cadastros necessários;
-- a mesma simplificação nos fluxos de Preparação e Financeiro.
+Continua prevista a alçada de aprovação configurável por perfil, para cada revenda decidir se o próprio comprador ou vendedor efetiva a operação ou se ela passa por um gerente.
 
 As evoluções de negócio que ficaram fora do escopo estão listadas na seção 1.3. Esta seção segue a ideia da seção de riscos e débitos técnicos do modelo arc42.
 
@@ -631,7 +633,7 @@ Hoje os dados vêm do uso do sistema. Para a 2ª VA está prevista uma carga his
 
 | Termo | Significado no SysAuto |
 |---|---|
-| Aprovação | Passo que efetiva uma compra ou uma venda. Só ela gera efeitos no estoque e no financeiro. |
+| Aprovação | Situação da compra ou da venda efetivada, com os efeitos no estoque e no financeiro. A compra já é registrada aprovada; a venda é aprovada ao ser fechada. |
 | Baixa | Registro de um pagamento ou recebimento, total ou parcial, de um título. Gera uma movimentação numa conta financeira. |
 | Conta financeira | O caixa ou uma conta bancária da loja. O saldo é a soma das movimentações. |
 | Custo médio | Custo unitário de um acessório ou peça, recalculado a cada entrada. É o valor usado nas saídas. |
@@ -643,7 +645,7 @@ Hoje os dados vêm do uso do sistema. Para a 2ª VA está prevista uma carga his
 | Livro-razão | Tabela só de inclusão que registra cada entrada e saída (`movimentacoes_estoque`, `movimentacoes_financeiras`, `baixas`). Saldos são calculados a partir dela. |
 | Margem | Preço de venda do veículo menos o custo total dele. |
 | Orçamento | Venda ainda não efetivada, com validade em dias. Reserva os veículos enquanto vale. |
-| Rascunho | Compra registrada e ainda editável, sem efeitos nos outros módulos até ser aprovada. |
+| Rascunho | Situação de compras antigas, de antes de a compra ser registrada já aprovada. Não gera efeitos até ser aprovada. |
 | Retorno do financiamento | Comissão que a financeira paga à loja sobre o valor financiado pelo cliente. Vira conta a receber. |
 | RLS | Row Level Security do PostgreSQL. Ligado sem políticas, impede o acesso às tabelas pela API pública do Supabase. |
 | Sinal | Pagamento antecipado feito no orçamento. Entra no caixa na hora e conta no total da venda. |

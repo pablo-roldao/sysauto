@@ -14,8 +14,8 @@ Os registros ficam identificáveis para o BI da 2ª VA excluí-los:
 
 As datas são relativas a hoje (dos últimos 45 dias até ontem). Os orçamentos têm validade que
 chega até depois de hoje, porque um orçamento retroativo já vencido libera a reserva na hora (RN-19). O resultado deixa cada tela
-num estado pronto para agir: compras em rascunho para aprovar, veículo pronto para liberar,
-serviços para iniciar e concluir, orçamento aberto para aprovar e títulos para baixar.
+num estado pronto para agir: veículos prontos para liberar, serviços para iniciar e concluir,
+orçamento aberto para fechar a venda e títulos para baixar.
 
 A saída nunca mostra a URL do banco. Em erro inesperado, imprime só o tipo do erro.
 """
@@ -193,14 +193,12 @@ def _cadastros() -> dict:
 
 
 def _compra(ids: dict, chave: str, vendedor: int, valor: str, dia: date, pagamentos: list[dict],
-            debitos: list[dict] | None = None, aprovar: bool = True) -> tuple[int, int]:
-    """Compra de veículo de particular. Devolve (compra_id, veiculo_id)."""
-    compra_id = compras.salvar_rascunho(None, {
+            debitos: list[dict] | None = None) -> tuple[int, int]:
+    """Compra de veículo de particular (registrada já aprovada). Devolve (compra_id, veiculo_id)."""
+    compra_id = compras.registrar({
         "tipo": "veiculo", "fornecedor_id": ids["particulares"][vendedor], "valor_veiculo": valor,
         "data_operacao": dia, "veiculo_novo": ficha(ids, chave), "pagamentos": pagamentos,
         "debitos": debitos or [], "observacoes": OBS}, USUARIO)
-    if aprovar:
-        compras.aprovar(compra_id, USUARIO)
     return compra_id, compras.detalhe(compra_id)["compra"]["veiculo_id"]
 
 
@@ -234,7 +232,7 @@ def carregar() -> dict:
     financeiro.registrar_aporte(caixa, "10000", "Saldo inicial (demonstração)", USUARIO, d(45))
 
     # acessórios: compra parcelada em 2x, 1ª parcela paga
-    compra_ace = compras.salvar_rascunho(None, {
+    compra_ace = compras.registrar({
         "tipo": "acessorios", "fornecedor_id": forn["acessorios"], "data_operacao": d(40), "observacoes": OBS,
         "itens": [{"acessorio_id": ace["TAP-01"], "quantidade": 10, "custo_unitario": "45"},
                   {"acessorio_id": ace["PEL-01"], "quantidade": 6, "custo_unitario": "180"},
@@ -242,7 +240,6 @@ def carregar() -> dict:
                   {"acessorio_id": ace["ENG-01"], "quantidade": 3, "custo_unitario": "320"}],
         "pagamentos": [{"forma": "parcelado", "valor": "5090", "parcelas": 2, "primeiro_vencimento": d(10)}]},
         USUARIO)
-    compras.aprovar(compra_ace, USUARIO)
     _pagar_primeira(compras.detalhe(compra_ace)["contas_pagar"], banco, d(10))
 
     # Argo: comprado, preparado e vendido com financiamento; financiamento recebido, retorno em aberto
@@ -299,7 +296,7 @@ def carregar() -> dict:
                       [{"forma": "transferencia", "valor": "70000", "conta_financeira_id": banco}])
     preparacao.liberar_para_venda(polo, USUARIO, d(31))
 
-    # Corolla: orçamento aberto (validade de 60 dias) com sinal, pronto para aprovar
+    # Corolla: orçamento aberto (validade de 60 dias) com sinal, pronto para fechar a venda
     _, corolla = _compra(ids, "corolla", 4, "78000", d(30),
                          [{"forma": "transferencia", "valor": "78000", "conta_financeira_id": banco}])
     preparacao.liberar_para_venda(corolla, USUARIO, d(29))
@@ -331,11 +328,10 @@ def carregar() -> dict:
     # Yaris: ficha cadastrada, disponível para entrar como troca
     veiculos.criar(ficha(ids, "yaris"), USUARIO)
 
-    # compras em rascunho, esperando aprovação
-    compra_tracker, _ = _compra(ids, "tracker", 0, "98000", d(2), [pix("98000")], aprovar=False)
-    compra_creta, _ = _compra(ids, "creta", 3, "92000", d(1),
-                              [{"forma": "parcelado", "valor": "92000", "parcelas": 4, "primeiro_vencimento": d(-30)}],
-                              aprovar=False)
+    # compras dos últimos dias: carros recém-chegados, ainda sem nenhum serviço lançado
+    compra_tracker, tracker = _compra(ids, "tracker", 0, "98000", d(2), [pix("98000")])
+    compra_creta, creta = _compra(ids, "creta", 3, "92000", d(1),
+                                  [{"forma": "parcelado", "valor": "92000", "parcelas": 4, "primeiro_vencimento": d(-30)}])
 
     # despesas gerais e uma transferência do caixa para o banco
     despesas.criar({"categoria": "aluguel", "descricao": "Aluguel do pátio", "favorecido": "Imobiliária Centro", "valor": "3500",
@@ -345,6 +341,7 @@ def carregar() -> dict:
     financeiro.transferir(caixa, banco, "20000", "Depósito do caixa (demonstração)", USUARIO, d(10))
 
     return {"caixa": caixa, "banco": banco, "compra_tracker": compra_tracker, "compra_creta": compra_creta,
+            "tracker": tracker, "creta": creta,
             "mobi": mobi, "orcamento_corolla": orc_corolla, "corolla": corolla, "tcross": tcross, "gol14": gol14}
 
 
@@ -354,10 +351,10 @@ Será criado (usuario_email = {usuario}):
   5 fornecedores, 6 clientes, 2 vendedores, 4 acessórios e as contas "Caixa da loja" e "Conta bancária";
 - 12 veículos, um em cada etapa:
   - vendidos: Argo e Onix (títulos a receber em aberto);
-  - em preparação: Gol 2014 (da troca), T-Cross (serviços abertos) e Mobi (pronto para liberar);
-  - disponíveis: HB20 e Polo; reservado: Corolla, com orçamento aberto e sinal, pronto para aprovar;
+  - em preparação: Gol 2014 (da troca) e T-Cross, com serviços abertos; Mobi, pronto para liberar;
+    Tracker e Creta, comprados nos últimos dias, ainda sem serviço;
+  - disponíveis: HB20 e Polo; reservado: Corolla, com orçamento aberto e sinal, pronto para fechar a venda;
   - cadastrados: Gol 2016 (compra cancelada) e Yaris;
-  - compras em rascunho, prontas para aprovar: Tracker e Creta;
 - despesas (aluguel pago e energia em aberto), baixas e uma transferência."""
 
 

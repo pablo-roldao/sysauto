@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 
-from services import acessorios, compras, estoque, financeiro, pessoas, preparacao
+from services import acessorios, compras, estoque, financeiro, pessoas, preparacao, veiculos
 from services.erros import RegraNegocioError
 from tests.integracao.conftest import USUARIO
 from tests.integracao.test_compras import HOJE, ONTEM, base, compra_veiculo, veiculo_da_compra  # noqa: F401
@@ -15,7 +15,6 @@ from tests.integracao.test_compras import HOJE, ONTEM, base, compra_veiculo, vei
 def carro(conn, base):
     """Veículo em preparação com custo de aquisição 50.000."""
     id_ = compra_veiculo(base)
-    compras.aprovar(id_, USUARIO)
     return {**base, "compra": id_, "veiculo": veiculo_da_compra(conn, id_)["id"]}
 
 
@@ -43,10 +42,23 @@ def status_veiculo(conn, veiculo_id):
 
 
 def test_servico_so_em_veiculo_em_preparacao(conn, base):
-    id_ = compra_veiculo(base)  # rascunho: ficha 'cadastrado'
-    with pytest.raises(RegraNegocioError, match="Em preparação"):
-        preparacao.salvar_servico(None, {"veiculo_id": veiculo_da_compra(conn, id_)["id"], "categoria": "mecanica",
+    ficha = veiculos.criar({"modelo_id": base["modelo"], "placa": "ABC1D23", "chassi": "9BWZZZ377VT004251",
+                            "ano_fabricacao": 2020, "ano_modelo": 2021, "preco_venda": "60000"}, USUARIO)
+    with pytest.raises(RegraNegocioError, match="Em preparação"):  # ficha 'cadastrado', fora do estoque
+        preparacao.salvar_servico(None, {"veiculo_id": ficha, "categoria": "mecanica",
                                          "descricao": "Óleo", "valor": "100"}, USUARIO)
+
+
+def test_servico_registrado_ja_concluido(conn, carro, oficina):
+    id_ = servico(carro, fornecedor_id=oficina, ja_concluido=True, data_operacao=ONTEM)
+    [s] = preparacao.detalhe(carro["veiculo"])["servicos"]
+    assert (s["id"], s["status"]) == (id_, "concluido")
+    historico = [h for h in preparacao.detalhe(carro["veiculo"])["historico_servicos"] if h["servico_id"] == id_]
+    assert [(h["status_novo"], h["data_operacao"]) for h in historico] == [
+        ("a_fazer", ONTEM), ("em_andamento", ONTEM), ("concluido", ONTEM)]
+    [titulo] = preparacao.detalhe(carro["veiculo"])["contas_pagar"]
+    assert titulo["valor"] == Decimal("400.00") and titulo["documento_id"] == id_
+    preparacao.liberar_para_venda(carro["veiculo"], USUARIO)  # nada em aberto
 
 
 def test_concluir_com_prestador_gera_conta_a_pagar(conn, carro, oficina):
@@ -101,11 +113,10 @@ def test_prestador_de_tipo_errado(carro):
 @pytest.fixture
 def tapete(base):
     id_ = acessorios.criar({"codigo": "TAP-01", "nome": "Tapete", "preco_venda": "150"}, USUARIO)
-    compra = compras.salvar_rascunho(None, {
+    compra = compras.registrar({
         "tipo": "acessorios", "fornecedor_id": base["loja"], "data_operacao": ONTEM,
         "itens": [{"acessorio_id": id_, "quantidade": 4, "custo_unitario": "25"}],
         "pagamentos": [{"forma": "pix", "valor": "100", "conta_financeira_id": base["caixa"]}]}, USUARIO)
-    compras.aprovar(compra, USUARIO)
     return id_
 
 
