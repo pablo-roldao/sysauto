@@ -197,6 +197,28 @@ def test_acessorio_abaixo_do_minimo_tem_alerta():
     assert list(tabela["Saldo"]) == ["⚠ 0"]
 
 
+def test_rascunho_antigo_recusado_pela_tela(conn):
+    from services import compras
+    from tests.integracao.test_compras import rascunho_antigo
+
+    _compra_aprovada()
+    base = {"vendedor": conn.execute("SELECT id FROM fornecedores").fetchone()["id"],
+            "caixa": conn.execute("SELECT id FROM contas_financeiras").fetchone()["id"],
+            "modelo": conn.execute("SELECT id FROM modelos").fetchone()["id"]}
+    id_ = rascunho_antigo(conn, base, com_pagamento=False, placa="TST9Z99", chassi="9BWZZZ377VT004252")
+    at = abrir("pages/compras/compras.py")
+    assert any("rascunho" in w.value for w in at.warning)
+    linha = [c["id"] for c in compras.listar()].index(id_)
+    at.session_state["cp_acao"] = {"linha": linha, "rotulo": "Aprovar"}
+    at.run()
+    at.text_input(key="cp_motivo_recusa").input("Rascunho de teste")
+    at.button(key="cp_conf_recusar").click().run()
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+    assert compras.detalhe(id_)["compra"]["status"] == "recusada"
+    assert not any("rascunho" in w.value for w in at.warning)
+
+
 def test_compra_de_veiculo_do_zero_num_formulario_so(conn):
     """O caminho em que o professor travou, com o banco vazio: vendedor, marca e modelo, ficha,
     valor e conta financeira cadastrados no próprio formulário, e a compra registrada já

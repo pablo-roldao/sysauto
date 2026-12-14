@@ -17,7 +17,7 @@ Este documento guarda as decisões de negócio que definem o modelo de dados e o
 ## Compras (entrada de veículos)
 
 - **RN-04 Compra de particular.** A compra é registrada num único formulário e já nasce `aprovada`: a gravação e os efeitos (estoque, caixa, contas a pagar) acontecem na mesma transação. Depois disso ela só pode ir para `cancelada` (RN-06).
-  - Os status `rascunho` e `recusada` continuam válidos no banco só para registros antigos, de quando a compra passava por rascunho e aprovação. Um rascunho antigo ainda pode ser aprovado.
+  - Os status `rascunho` e `recusada` continuam válidos no banco só para registros antigos, de quando a compra passava por rascunho e aprovação. Um rascunho antigo ainda pode ser aprovado ou, se não deve virar compra, recusado com motivo (sem efeitos).
   - Toda mudança de status gera uma linha em `compra_status_historico`.
   - O veículo vem de uma ficha `cadastrado` ou é criado no próprio formulário da compra. Compra de veículo exige fornecedor `vendedor_particular`; compra de acessórios exige fornecedor `acessorios`.
 - **RN-05 Pagamento da compra.** A compra pode ser:

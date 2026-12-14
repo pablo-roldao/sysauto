@@ -48,3 +48,22 @@ def test_aprovar_rascunhos_lista_e_depois_aprova(conn, base, capsys):  # noqa: F
     assert compras.detalhe(id_)["compra"]["status"] == "aprovada"
     assert aprovar_rascunhos.main([]) == 0
     assert "Nenhuma compra em rascunho" in capsys.readouterr().out
+
+
+def test_aprovar_rascunhos_recusa_o_que_nao_fecha(conn, base, capsys):  # noqa: F811
+    bom = rascunho_antigo(conn, base)
+    teste = rascunho_antigo(conn, base, valor="17500", com_pagamento=False, placa="TST9Z99",
+                            chassi="9BWZZZ377VT004252")
+    assert aprovar_rascunhos.main(["--confirmar"]) == 1
+    saida = capsys.readouterr().out
+    assert f"Aprovada: #{bom}" in saida and f"Não aprovada: #{teste}" in saida and "--recusar" in saida
+
+    assert aprovar_rascunhos.main(["--recusar", str(teste), "--motivo", "Rascunho de teste"]) == 0
+    assert "Nada foi gravado" in capsys.readouterr().out
+    assert compras.detalhe(teste)["compra"]["status"] == "rascunho"
+    assert aprovar_rascunhos.main(["--recusar", str(teste), "--confirmar"]) == 1  # sem motivo
+    assert "Motivo" in capsys.readouterr().out
+    assert aprovar_rascunhos.main(["--recusar", str(teste), "--motivo", "Rascunho de teste", "--confirmar"]) == 0
+    assert f"Recusada: #{teste}" in capsys.readouterr().out
+    assert compras.detalhe(teste)["compra"]["status"] == "recusada"
+    assert all(p["pagina"] != "compras" for p in painel.pendencias("admin"))

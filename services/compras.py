@@ -19,6 +19,7 @@ from repositories import estoque as repo_estoque
 from repositories import financeiro as repo_financeiro
 from repositories import veiculos as repo_veiculos
 from services import estoque, financeiro, preparacao, veiculos
+from services.recibo import moeda
 from services import validacoes as v
 from services._comum import data_operacao, erros_do_banco, exigir_usuario
 from services._comum import data_opcional as _data
@@ -218,8 +219,8 @@ def _efeitos(conn: psycopg.Connection, id_: int, usuario: str) -> None:
         raise RegraNegocioError("Os débitos descontados são maiores que o valor da compra.")
     if valores["falta"] != 0:
         raise RegraNegocioError(
-            f"A soma dos pagamentos (R$ {valores['pago']}) precisa fechar com o valor líquido "
-            f"(R$ {valores['liquido']}).")
+            f"A soma dos pagamentos ({moeda(valores['pago'])}) precisa fechar com o valor líquido "
+            f"({moeda(valores['liquido'])}).")
     dia = compra["data_operacao"]
     origem = ORIGEM_ESTOQUE[compra["tipo"]]
 
@@ -274,6 +275,18 @@ def aprovar(id_: int, usuario_email: str) -> None:
 
 
 # ---------------------------------------------------------------- cancelamento (estorno)
+
+
+def recusar(id_: int, motivo: str, usuario_email: str) -> None:
+    """Recusa uma compra antiga ainda em rascunho, sem efeitos (por exemplo, um rascunho de
+    teste sem pagamento). Ela fica no histórico como recusada; nada é apagado."""
+    usuario = exigir_usuario(usuario_email)
+    motivo = v.texto_obrigatorio(motivo, "Motivo da recusa")
+    with erros_do_banco(), transacao() as conn:
+        compra = repo.travar(conn, id_)
+        if compra is None or compra["status"] != "rascunho":
+            raise RegraNegocioError("Só compras antigas em rascunho podem ser recusadas.")
+        repo.mudar_status(conn, id_, "rascunho", "recusada", motivo, date.today(), usuario)
 
 
 def cancelar(id_: int, motivo: str, usuario_email: str, data: date | str | None = None) -> None:

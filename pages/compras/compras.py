@@ -151,6 +151,12 @@ def dialogo_aprovar(detalhe: dict) -> None:
     if st.button("Aprovar", type="primary", icon=":material/check:", key="cp_conf_aprovar"):
         if executar(lambda: svc.aprovar(compra["id"], usuario), f"Compra #{compra['id']} aprovada."):
             st.rerun()
+    with st.expander("Não deve virar compra? Recusar o rascunho", icon=":material/block:"):
+        st.caption("A compra fica no histórico como recusada, sem efeitos no estoque nem no financeiro.")
+        motivo = st.text_input("Motivo *", key="cp_motivo_recusa")
+        if st.button("Recusar rascunho", icon=":material/block:", key="cp_conf_recusar"):
+            if executar(lambda: svc.recusar(compra["id"], motivo, usuario), f"Compra #{compra['id']} recusada."):
+                st.rerun()
 
 
 @st.dialog("Cancelar compra")
@@ -251,7 +257,7 @@ if not compras:
 antigas = [c for c in compras if c["status"] == "rascunho"]
 if antigas:
     st.warning(f"{len(antigas)} compra(s) antiga(s) ficaram em rascunho. Clique em \"Aprovar\" na linha para "
-               "concluí-las.", icon=":material/pending_actions:")
+               "concluir ou recusar.", icon=":material/pending_actions:")
 selecionada_idx, clicada, _ = tabela_com_acoes(
     [{"Nº": c["id"], "Data": formatar_data(c["data_operacao"]), "Tipo": svc.TIPOS[c["tipo"]],
       "Fornecedor": c["fornecedor"],

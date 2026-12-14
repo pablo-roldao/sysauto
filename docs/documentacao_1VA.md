@@ -545,7 +545,7 @@ O enunciado (seção 5) pede organização clara, separação mínima entre dado
 
 ### 6.4 Evidências
 
-A suíte tem 263 testes: 95 de regras puras e 168 de integração contra um PostgreSQL temporário (pgserver), dos quais 45 abrem as telas com `streamlit.testing.AppTest`. Os testes nunca tocam o banco do Supabase.
+A suíte tem 266 testes: 95 de regras puras e 171 de integração contra um PostgreSQL temporário (pgserver), dos quais 46 abrem as telas com `streamlit.testing.AppTest`. Os testes nunca tocam o banco do Supabase.
 
 | Teste | O que prova |
 |---|---|

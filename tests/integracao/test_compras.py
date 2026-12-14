@@ -165,15 +165,16 @@ def test_registro_e_atomico(conn, base):
     assert conn.execute("SELECT count(*) AS n FROM movimentacoes_financeiras").fetchone()["n"] == 1  # só o aporte
 
 
-def rascunho_antigo(conn, base, valor="50000"):
+def rascunho_antigo(conn, base, valor="50000", com_pagamento=True, **ficha_kw):
     """Compra em rascunho como as gravadas antes de a compra nascer aprovada."""
-    veiculo_id = veiculos.criar(ficha(base), USUARIO)
+    veiculo_id = veiculos.criar(ficha(base, **ficha_kw), USUARIO)
     id_ = conn.execute(
         """INSERT INTO compras (tipo, fornecedor_id, veiculo_id, valor_veiculo, data_operacao, usuario_email)
            VALUES ('veiculo', %s, %s, %s, %s, %s) RETURNING id""",
         (base["vendedor"], veiculo_id, valor, ONTEM, USUARIO)).fetchone()["id"]
-    conn.execute("""INSERT INTO compra_pagamentos (compra_id, forma, valor, conta_financeira_id, usuario_email)
-                    VALUES (%s, 'pix', %s, %s, %s)""", (id_, valor, base["caixa"], USUARIO))
+    if com_pagamento:
+        conn.execute("""INSERT INTO compra_pagamentos (compra_id, forma, valor, conta_financeira_id, usuario_email)
+                        VALUES (%s, 'pix', %s, %s, %s)""", (id_, valor, base["caixa"], USUARIO))
     conn.execute("""INSERT INTO compra_status_historico (compra_id, status_novo, data_operacao, usuario_email)
                     VALUES (%s, 'rascunho', %s, %s)""", (id_, ONTEM, USUARIO))
     return id_
@@ -189,6 +190,21 @@ def test_aprovar_rascunho_antigo(conn, base):
     assert saldo_conta(conn, base["caixa"]) == Decimal("-50000.00")
     with pytest.raises(RegraNegocioError, match="rascunho podem ser aprovadas"):
         compras.aprovar(id_, USUARIO)
+
+
+def test_rascunho_antigo_sem_pagamento_e_recusado_sem_efeitos(conn, base):
+    id_ = rascunho_antigo(conn, base, valor="17500", com_pagamento=False)
+    with pytest.raises(RegraNegocioError, match=r"\(R\$ 0,00\).*\(R\$ 17\.500,00\)"):
+        compras.aprovar(id_, USUARIO)
+    with pytest.raises(RegraNegocioError, match="Motivo"):
+        compras.recusar(id_, " ", USUARIO)
+    compras.recusar(id_, "Rascunho de teste", USUARIO)
+    detalhe = compras.detalhe(id_)
+    assert [h["status_novo"] for h in detalhe["historico"]] == ["rascunho", "recusada"]
+    assert veiculo_da_compra(conn, id_)["status"] == "cadastrado"
+    assert conn.execute("SELECT count(*) AS n FROM movimentacoes_estoque").fetchone()["n"] == 0
+    with pytest.raises(RegraNegocioError, match="rascunho podem ser recusadas"):
+        compras.recusar(id_, "de novo", USUARIO)
 
 
 # ---------------------------------------------------------------- cancelamento

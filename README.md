@@ -97,7 +97,10 @@ Compras gravadas como rascunho por versões anteriores do sistema podem ser apro
 ```bash
 python -m scripts.aprovar_rascunhos              # lista as compras em rascunho, sem gravar
 python -m scripts.aprovar_rascunhos --confirmar  # aprova cada uma
+python -m scripts.aprovar_rascunhos --recusar 7 --motivo "Rascunho de teste" --confirmar  # recusa a #7, sem efeitos
 ```
+
+Na tela de Compras, o botão "Aprovar" da linha de um rascunho antigo também oferece a recusa.
 
 O script grava no banco configurado (`DATABASE_URL` ou o `secrets.toml`) e roda uma vez só. Antes de gravar, ele confere se os dados já foram carregados ou se algum documento, placa, código ou conta do cenário já existe; se houver conflito, não grava nada. Como as transações são imutáveis, a carga não pode ser apagada depois.
 
