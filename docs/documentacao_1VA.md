@@ -1,5 +1,6 @@
 # SysAuto: documentação técnica (1ª VA)
 
+**Autor:** Pablo Roldão Pereira Santos.
 **Disciplina:** Sistemas de Informação e suas Tecnologias (UFAPE, BCC, 2026.2), Prof. Assuero Ximenes.
 **Sistema:** SysAuto, ERP simplificado de uma corretora de veículos seminovos.
 **App publicado:** https://sysauto-odolvmx3bp9lckqmysehuc.streamlit.app/
@@ -479,7 +480,6 @@ Cada regra tem um código (RN-xx), citado nos testes e no código. O texto compl
 | RN-30 | Perfis com páginas visíveis e editáveis | Cada setor vê o que precisa | `services/permissoes.py` |
 | RN-31 | Toda gravação tem `created_at` e `usuario_email` | Rastreabilidade das operações | Default no banco e service |
 | RN-32 | Toda transação tem `data_operacao`, nunca no futuro | Análise temporal pela data de negócio | Service (`_comum.data_operacao`) |
-
 | RN-33 | Carga histórica pelos próprios services, com data retroativa | Volume para o BI produzido pelas regras do ERP | Services, com `data_operacao` retroativa (prevista para a 2ª VA) |
 
 ### 5.8 Consistência garantida pelo banco

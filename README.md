@@ -2,6 +2,8 @@
 
 ERP simplificado de uma corretora de veículos seminovos, feito para a disciplina Sistemas de Informação e suas Tecnologias (UFAPE, BCC, 2026.2). Registra o ciclo do carro (compra de particular, preparação, venda com troca ou financiamento) e o financeiro que cada etapa gera, com histórico datado para o dashboard da 2ª VA.
 
+**Autor:** Pablo Roldão Pereira Santos
+
 **App publicado:** https://sysauto-odolvmx3bp9lckqmysehuc.streamlit.app/
 
 O acesso é por conta Google, e só entra quem um administrador cadastrou (veja [Primeiro acesso](#primeiro-acesso)).
